@@ -1,0 +1,327 @@
+"""SQLite float32 NumPy vector + FTS5 hybrid storage and retrieval."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from typing import Literal, Protocol, Sequence
+import aiosqlite
+import numpy as np
+from numpy.typing import NDArray
+
+from app.models.schemas import SearchHit
+
+
+EMBEDDING_DIM = 384
+
+
+class EmbeddingProvider(Protocol):
+    """Protocol for text embedding providers."""
+
+    def embed_texts(self, texts: Sequence[str]) -> list[NDArray[np.float32]]:
+        """Return L2-normalized float32 embeddings for each input text."""
+        ...
+
+
+class DeterministicHashEmbedder:
+    """Zero-network deterministic hashed token-trigram embedder for offline tests/fallback."""
+
+    def __init__(self, dim: int = EMBEDDING_DIM) -> None:
+        self._dim = dim
+
+    def embed_texts(self, texts: Sequence[str]) -> list[NDArray[np.float32]]:
+        vectors: list[NDArray[np.float32]] = []
+        for text in texts:
+            vec = np.zeros(self._dim, dtype=np.float32)
+            tokens = re.findall(r"[a-z0-9]+", text.lower())
+            features: list[str] = []
+            for tok in tokens:
+                features.append(tok)
+                if len(tok) >= 3:
+                    for i in range(len(tok) - 2):
+                        features.append(tok[i : i + 3])
+            for feat in features:
+                digest = hashlib.blake2b(feat.encode("utf-8"), digest_size=8).digest()
+                idx = int.from_bytes(digest[:4], "little") % self._dim
+                sign = 1.0 if (digest[4] & 1) == 0 else -1.0
+                vec[idx] += sign
+            norm = float(np.linalg.norm(vec))
+            if norm > 0.0:
+                vec /= norm
+            vectors.append(vec)
+        return vectors
+
+
+class FastEmbedProvider:
+    """Local ONNX embedding provider using fastembed with lazy model initialization."""
+
+    def __init__(self, model_name: str = "BAAI/bge-small-en-v1.5") -> None:
+        self._model_name = model_name
+        self._model: object | None = None
+
+    def _ensure_model(self) -> object:
+        if self._model is None:
+            from fastembed import TextEmbedding
+
+            self._model = TextEmbedding(model_name=self._model_name)
+        return self._model
+
+    def embed_texts(self, texts: Sequence[str]) -> list[NDArray[np.float32]]:
+        if not texts:
+            return []
+        model = self._ensure_model()
+        raw_vecs = list(model.embed(list(texts)))  # type: ignore[attr-defined]
+        out: list[NDArray[np.float32]] = []
+        for raw in raw_vecs:
+            arr = np.asarray(raw, dtype=np.float32)
+            norm = float(np.linalg.norm(arr))
+            if norm > 0.0:
+                arr = arr / norm
+            out.append(arr)
+        return out
+
+
+def build_embedder(provider: str, offline_mock_mode: bool) -> EmbeddingProvider:
+    """Create the configured embedder, falling back to deterministic hash in offline mode."""
+    if offline_mock_mode or provider == "hash":
+        return DeterministicHashEmbedder()
+    return FastEmbedProvider()
+
+
+@dataclass(frozen=True)
+class ChunkInput:
+    """Chunk payload ready to be embedded and indexed."""
+
+    chunk_id: str
+    source_kind: str
+    article_id: str | None
+    expert_knowledge_id: str | None
+    chunk_index: int
+    title: str
+    url: str | None
+    category: str
+    folder: str
+    content: str
+    image_urls: list[str]
+
+
+def serialize_vector(vec: NDArray[np.float32]) -> bytes:
+    """Convert a float32 NumPy vector to raw bytes for SQLite BLOB storage."""
+    return vec.astype(np.float32, copy=False).tobytes()
+
+
+def deserialize_vector(blob: bytes) -> NDArray[np.float32]:
+    """Convert SQLite BLOB bytes back to a float32 NumPy vector."""
+    return np.frombuffer(blob, dtype=np.float32)
+
+
+def _fts_query(raw_query: str) -> str:
+    tokens = re.findall(r"[a-zA-Z0-9]{2,}", raw_query)
+    if not tokens:
+        return ""
+    return " OR ".join(f'"{t}"' for t in tokens[:12])
+
+
+@dataclass(frozen=True)
+class _CandidateRow:
+    chunk_id: str
+    source_kind: Literal["ARTICLE_TEXT", "IMAGE_CAPTION", "EXPERT_KNOWLEDGE"]
+    article_id: str | None
+    title: str
+    url: str | None
+    category: str
+    folder: str
+    content: str
+    image_urls: list[str]
+    cosine: float
+
+
+class HybridVectorStore:
+    """Manages atomic chunk indexing, deletion, and Reciprocal Rank Fusion search."""
+
+    def __init__(self, embedder: EmbeddingProvider) -> None:
+        self._embedder = embedder
+
+    async def replace_article_chunks(
+        self,
+        conn: aiosqlite.Connection,
+        article_id: str,
+        chunks: Sequence[ChunkInput],
+    ) -> int:
+        """Atomically purge prior chunks for an article and insert new embedded chunks."""
+        await self.purge_article_chunks(conn, article_id)
+        if not chunks:
+            return 0
+
+        vectors = self._embedder.embed_texts([c.content for c in chunks])
+        for chunk, vec in zip(chunks, vectors, strict=True):
+            metadata = json.dumps(
+                {
+                    "title": chunk.title,
+                    "url": chunk.url,
+                    "category": chunk.category,
+                    "folder": chunk.folder,
+                    "image_urls": chunk.image_urls,
+                },
+                ensure_ascii=False,
+            )
+            await conn.execute(
+                """
+                INSERT INTO article_chunks (
+                    id, source_kind, article_id, expert_knowledge_id,
+                    chunk_index, content, embedding_blob, metadata_json, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE')
+                """,
+                (
+                    chunk.chunk_id,
+                    chunk.source_kind,
+                    chunk.article_id,
+                    chunk.expert_knowledge_id,
+                    chunk.chunk_index,
+                    chunk.content,
+                    serialize_vector(vec),
+                    metadata,
+                ),
+            )
+            await conn.execute(
+                """
+                INSERT INTO chunks_fts (chunk_id, title, category, folder, content)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (chunk.chunk_id, chunk.title, chunk.category, chunk.folder, chunk.content),
+            )
+        return len(chunks)
+
+    async def purge_article_chunks(self, conn: aiosqlite.Connection, article_id: str) -> None:
+        """Remove all vector and FTS5 rows belonging to an article."""
+        cursor = await conn.execute(
+            "SELECT id FROM article_chunks WHERE article_id = ?", (article_id,)
+        )
+        rows = await cursor.fetchall()
+        for row in rows:
+            await conn.execute("DELETE FROM chunks_fts WHERE chunk_id = ?", (row["id"],))
+        await conn.execute("DELETE FROM article_chunks WHERE article_id = ?", (article_id,))
+
+    async def search(
+        self,
+        conn: aiosqlite.Connection,
+        query: str,
+        top_k: int = 5,
+        category: str | None = None,
+    ) -> list[SearchHit]:
+        """Run hybrid cosine + FTS5 search with Reciprocal Rank Fusion over ACTIVE chunks."""
+        query_vecs = self._embedder.embed_texts([query])
+        if not query_vecs:
+            return []
+        q_vec = query_vecs[0]
+
+        sql = """
+            SELECT c.id, c.source_kind, c.article_id, c.content, c.embedding_blob, c.metadata_json
+            FROM article_chunks c
+            LEFT JOIN articles a ON c.article_id = a.id
+            WHERE c.status = 'ACTIVE'
+              AND (c.article_id IS NULL OR a.status = 'ACTIVE')
+        """
+        params: list[str] = []
+        cursor = await conn.execute(sql, params)
+        rows = await cursor.fetchall()
+        if not rows:
+            return []
+
+        candidates: dict[str, _CandidateRow] = {}
+        vector_scored: list[tuple[str, float]] = []
+
+        for row in rows:
+            meta = json.loads(row["metadata_json"])
+            row_category = str(meta.get("category", "Uncategorized"))
+            if category and row_category.lower() != category.lower():
+                continue
+
+            chunk_id = str(row["id"])
+            vec = deserialize_vector(bytes(row["embedding_blob"]))
+            sim = float(np.dot(q_vec, vec)) if vec.shape == q_vec.shape else 0.0
+            vector_scored.append((chunk_id, sim))
+            raw_kind = str(row["source_kind"])
+            source_kind: Literal["ARTICLE_TEXT", "IMAGE_CAPTION", "EXPERT_KNOWLEDGE"] = (
+                "IMAGE_CAPTION"
+                if raw_kind == "IMAGE_CAPTION"
+                else ("EXPERT_KNOWLEDGE" if raw_kind == "EXPERT_KNOWLEDGE" else "ARTICLE_TEXT")
+            )
+            raw_imgs = meta.get("image_urls")
+            img_list = [str(u) for u in raw_imgs] if isinstance(raw_imgs, list) else []
+            raw_url = meta.get("url")
+            raw_aid = row["article_id"]
+            candidates[chunk_id] = _CandidateRow(
+                chunk_id=chunk_id,
+                source_kind=source_kind,
+                article_id=str(raw_aid) if raw_aid is not None else None,
+                title=str(meta.get("title", "")),
+                url=str(raw_url) if raw_url is not None else None,
+                category=row_category,
+                folder=str(meta.get("folder", "General")),
+                content=str(row["content"]),
+                image_urls=img_list,
+                cosine=sim,
+            )
+
+        if not candidates:
+            return []
+
+        vector_scored.sort(key=lambda item: item[1], reverse=True)
+        vec_ranks = {cid: rank + 1 for rank, (cid, _) in enumerate(vector_scored[: top_k * 4])}
+
+        fts_ranks: dict[str, int] = {}
+        fts_expr = _fts_query(query)
+        if fts_expr:
+            fts_cursor = await conn.execute(
+                """
+                SELECT chunk_id, bm25(chunks_fts) AS rank_score
+                FROM chunks_fts
+                WHERE chunks_fts MATCH ?
+                ORDER BY rank_score
+                LIMIT ?
+                """,
+                (fts_expr, top_k * 4),
+            )
+            fts_rows = await fts_cursor.fetchall()
+            rank_idx = 1
+            for frow in fts_rows:
+                cid = str(frow["chunk_id"])
+                if cid in candidates:
+                    fts_ranks[cid] = rank_idx
+                    rank_idx += 1
+
+        rrf_k = 60.0
+        fused: list[tuple[str, float]] = []
+        for cid, info in candidates.items():
+            rrf = 0.0
+            if cid in vec_ranks:
+                rrf += 1.0 / (rrf_k + vec_ranks[cid])
+            if cid in fts_ranks:
+                rrf += 1.0 / (rrf_k + fts_ranks[cid])
+            # Blend cosine similarity slightly so ordering breaks ties cleanly
+            blended = rrf + max(0.0, info.cosine) * 0.01
+            fused.append((cid, blended))
+
+        fused.sort(key=lambda item: item[1], reverse=True)
+
+        hits: list[SearchHit] = []
+        for cid, score in fused[:top_k]:
+            info = candidates[cid]
+            hits.append(
+                SearchHit(
+                    chunk_id=cid,
+                    source_kind=info.source_kind,
+                    article_id=info.article_id,
+                    title=info.title,
+                    url=info.url,
+                    category=info.category,
+                    folder=info.folder,
+                    content=info.content,
+                    score=round(score, 6),
+                    image_urls=list(info.image_urls),
+                )
+            )
+        return hits

@@ -1,0 +1,17 @@
+[project]
+name = "task1-knowledge-brain"
+version = "0.1.0"
+description = "Task 1: The Knowledge Brain — multimodal, self-evolving help center memory and API"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+ignore_missing_imports = true

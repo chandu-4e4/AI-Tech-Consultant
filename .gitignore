@@ -18,3 +18,13 @@ build/
 references/
 .DS_Store
 Thumbs.db
+
+# Generated databases
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Type checking cache
+.mypy_cache/
