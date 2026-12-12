@@ -147,3 +147,143 @@ class SearchResponseData(BaseModel):
 
     query: str
     hits: list[SearchHit]
+
+
+class ImageCaptionOutput(BaseModel):
+    """Structured multimodal screenshot caption output from Claude Vision."""
+
+    summary: str = Field(min_length=1)
+    menu_path: str = ""
+    ui_elements: list[str] = Field(default_factory=list)
+    settings_shown: list[str] = Field(default_factory=list)
+    visible_text: str = ""
+
+
+class QueryRewriteOutput(BaseModel):
+    """Structured search query expansion output."""
+
+    queries: list[str] = Field(default_factory=list)
+
+
+class RagSynthesisOutput(BaseModel):
+    """Structured Q&A synthesis output from Claude."""
+
+    answered: bool
+    confidence: Literal["HIGH", "MEDIUM", "LOW", "UNKNOWN"]
+    answer: str = Field(min_length=1)
+    cited_chunk_ids: list[str] = Field(default_factory=list)
+    missing_info_note: str = ""
+
+
+class CustomDocumentRequest(BaseModel):
+    """Request to ingest a custom knowledge document."""
+
+    title: str = Field(min_length=1, max_length=300)
+    category: str = Field(default="Custom SOP", min_length=1, max_length=120)
+    folder: str = Field(default="Internal Docs", min_length=1, max_length=120)
+    content: str = Field(min_length=1, max_length=200000)
+    url: str | None = None
+
+
+class AskRequest(BaseModel):
+    """Grounded chatbot question request."""
+
+    question: str = Field(min_length=1, max_length=2000)
+    caller_service: Literal["UI", "TASK2_INBOX", "TASK3_SOW", "API"] = "API"
+    category: str | None = None
+    top_k: int = Field(default=6, ge=1, le=20)
+    model_override: str | None = None
+    auto_escalate: bool = True
+
+
+class CitationItem(BaseModel):
+    """Grounded source citation returned with an answer."""
+
+    chunk_id: str
+    source_kind: Literal["ARTICLE_TEXT", "IMAGE_CAPTION", "EXPERT_KNOWLEDGE"]
+    article_id: str | None = None
+    title: str
+    url: str | None = None
+    category: str
+    folder: str
+    snippet: str
+    image_urls: list[str] = Field(default_factory=list)
+    image_captions: list[str] = Field(default_factory=list)
+
+
+class AskResponseData(BaseModel):
+    """Grounded chatbot response including citations and optional escalation."""
+
+    question: str
+    answered: bool
+    confidence: Literal["HIGH", "MEDIUM", "LOW", "UNKNOWN"]
+    answer: str
+    citations: list[CitationItem] = Field(default_factory=list)
+    escalation_task_id: str | None = None
+    missing_info_note: str = ""
+    model_used: str = ""
+    prompt_version: str = ""
+
+
+class EscalationCreateRequest(BaseModel):
+    """Manual escalation creation (e.g., user flags an answer in chat)."""
+
+    question: str = Field(min_length=1, max_length=2000)
+    caller_service: Literal["UI", "TASK2_INBOX", "TASK3_SOW", "API"] = "UI"
+    note: str = ""
+
+
+class EscalationResolveRequest(BaseModel):
+    """Human expert resolution payload."""
+
+    expert_answer: str = Field(min_length=1, max_length=20000)
+    answered_by: str = Field(default="Human Expert", min_length=1, max_length=120)
+
+
+class EscalationTaskItem(BaseModel):
+    """Escalation task + linked learned knowledge state."""
+
+    id: str
+    question: str
+    caller_service: Literal["UI", "TASK2_INBOX", "TASK3_SOW", "API"]
+    context_json: str | None = None
+    status: Literal["OPEN", "RESOLVED", "DISMISSED"]
+    expert_answer: str | None = None
+    answered_by: str | None = None
+    created_at: str
+    resolved_at: str | None = None
+    knowledge_id: str | None = None
+    knowledge_active: bool = False
+
+
+class BrainConfigUpdate(BaseModel):
+    """Update payload for Task 1 brain soul / persona settings."""
+
+    company_name: str = Field(min_length=1, max_length=120)
+    product_name: str = Field(min_length=1, max_length=120)
+    soul_instructions: str = Field(min_length=1, max_length=4000)
+    escalation_threshold: str = Field(min_length=1, max_length=20)
+
+
+class ModelMetricRow(BaseModel):
+    """Aggregated telemetry for one operation/model/prompt_version combination."""
+
+    operation: str
+    model: str
+    prompt_version: str
+    calls: int
+    success_count: int
+    total_input_tokens: int
+    total_output_tokens: int
+    total_cost_usd: float
+    total_cost_inr: float
+    avg_latency_ms: float
+
+
+class MetricsSummary(BaseModel):
+    """Telemetry summary returned by /api/v1/metrics."""
+
+    total_calls: int
+    total_cost_usd: float
+    total_cost_inr: float
+    breakdown: list[ModelMetricRow] = Field(default_factory=list)

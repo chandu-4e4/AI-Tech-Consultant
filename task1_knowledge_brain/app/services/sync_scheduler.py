@@ -17,15 +17,21 @@ from app.services.crawler import (
     parse_article_html,
     validate_http_url,
 )
+from app.services.vision import VisionService
 
 
 class SyncService:
     """Compares live sitemap against stored articles and updates only deltas."""
 
-    def __init__(self, settings: Settings, vector_store: HybridVectorStore) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        vector_store: HybridVectorStore,
+        vision_service: VisionService | None = None,
+    ) -> None:
         self._settings = settings
         self._vector_store = vector_store
-        self._crawler = CrawlerService(settings, vector_store)
+        self._crawler = CrawlerService(settings, vector_store, vision_service=vision_service)
 
     async def run_incremental_sync(
         self,
@@ -109,7 +115,9 @@ class SyncService:
                             unchanged += 1
                             continue
 
-                    _, was_added = await self._crawler.upsert_parsed_article(conn, parsed, entry.lastmod)
+                    _, was_added = await self._crawler.upsert_parsed_article(
+                        conn, parsed, entry.lastmod, fetcher=fetcher
+                    )
                     if was_added or (matched_row is not None and matched_row["status"] == "REMOVED"):
                         added += 1
                     else:
@@ -160,9 +168,14 @@ class SyncService:
 class DailySyncScheduler:
     """Manages APScheduler 24-hour background sync job."""
 
-    def __init__(self, settings: Settings, vector_store: HybridVectorStore) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        vector_store: HybridVectorStore,
+        vision_service: VisionService | None = None,
+    ) -> None:
         self._settings = settings
-        self._sync_service = SyncService(settings, vector_store)
+        self._sync_service = SyncService(settings, vector_store, vision_service=vision_service)
         self._scheduler = AsyncIOScheduler()
 
     async def _scheduled_job(self) -> None:

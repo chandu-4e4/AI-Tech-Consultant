@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="grid">
+  <div class="stat"><div class="stat-label">Active Articles</div><div class="stat-val">{{ stats.active_articles }}</div></div>
+  <div class="stat"><div class="stat-label">Removed Articles</div><div class="stat-val">{{ stats.removed_articles }}</div></div>
+  <div class="stat"><div class="stat-label">Search Chunks</div><div class="stat-val">{{ stats.active_chunks }}</div></div>
+  <div class="stat"><div class="stat-label">Captioned Images</div><div class="stat-val">{{ stats.active_images }}</div></div>
+  <div class="stat"><div class="stat-label">Total LLM Cost</div><div class="stat-val">₹{{ "%.2f"|format(metrics.total_cost_inr) }}</div></div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">Crawl &amp; Daily Sync Controls</h2>
+  <form method="post" action="/admin/sync" style="display:inline-block; margin-right:10px;">
+    <button type="submit">Run Incremental Sitemap Sync</button>
+  </form>
+  <form method="post" action="/admin/crawl" style="display:inline-block;">
+    <button type="submit" class="secondary">Run Polite Sample Crawl (10 pages)</button>
+  </form>
+  <p class="muted" style="margin-top:10px;">Default sitemap: <code>{{ default_sitemap }}</code></p>
+
+  {% if jobs %}
+    <table>
+      <thead>
+        <tr><th>Job</th><th>Type</th><th>Status</th><th>Processed / Total</th><th>Added / Updated / Removed</th></tr>
+      </thead>
+      <tbody>
+        {% for j in jobs %}
+          <tr>
+            <td><code>{{ j.id[:8] }}</code></td>
+            <td>{{ j.job_type }}</td>
+            <td><span class="badge {{ 'badge-ok' if j.status == 'COMPLETED' else 'badge-warn' }}">{{ j.status }}</span></td>
+            <td>{{ j.processed_urls }} / {{ j.total_urls }}</td>
+            <td>+{{ j.added_count }} / ~{{ j.updated_count }} / -{{ j.removed_count }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0;">Add Custom Knowledge Document</h3>
+  <form method="post" action="/admin/documents">
+    <label>Document Title</label>
+    <input type="text" name="title" required placeholder="e.g., Refund & Cancellation SOP" />
+    <label>Category</label>
+    <input type="text" name="category" value="Company Policies" required />
+    <label>Folder</label>
+    <input type="text" name="folder" value="SOPs" required />
+    <label>Markdown / Text Content</label>
+    <textarea name="content" rows="4" required placeholder="Paste SOP or product documentation..."></textarea>
+    <button type="submit">Index Custom Document</button>
+  </form>
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0;">Brain Soul Configuration</h3>
+  <form method="post" action="/admin/config">
+    <label>Company Name</label>
+    <input type="text" name="company_name" value="{{ brain_config.company_name }}" required />
+    <label>Product Name</label>
+    <input type="text" name="product_name" value="{{ brain_config.product_name }}" required />
+    <label>Soul Instructions</label>
+    <textarea name="soul_instructions" rows="3" required>{{ brain_config.soul_instructions }}</textarea>
+    <label>Escalation Overlap Threshold (0.0 - 1.0)</label>
+    <input type="text" name="escalation_threshold" value="{{ brain_config.escalation_threshold }}" required />
+    <button type="submit">Save Brain Soul</button>
+  </form>
+</div>
+{% endblock %}

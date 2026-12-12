@@ -28,3 +28,6 @@ Thumbs.db
 
 # Type checking cache
 .mypy_cache/
+
+# Downloaded crawler images
+task1_knowledge_brain/data/images/

@@ -12,10 +12,19 @@ from app.config import Settings, get_settings
 from app.db.database import init_db
 from app.db.vector_store import HybridVectorStore, build_embedder
 from app.models.schemas import ApiResponse, ErrorDetail
+from app.routes.admin_api import router as admin_api_router
 from app.routes.articles import router as articles_router
+from app.routes.ask import router as ask_router
 from app.routes.crawl import router as crawl_router
+from app.routes.escalations import router as escalations_router
 from app.routes.health import router as health_router
+from app.routes.mcp import router as mcp_router
+from app.routes.ui import router as ui_router
+from app.services.escalation import EscalationService
+from app.services.llm_router import ClaudeRouter, LlmCredentialError
+from app.services.rag import RagService
 from app.services.sync_scheduler import DailySyncScheduler
+from app.services.vision import VisionService
 
 
 def create_app(custom_settings: Settings | None = None) -> FastAPI:
@@ -23,7 +32,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     settings = custom_settings or get_settings()
     embedder = build_embedder(settings.embedding_provider, settings.offline_mock_mode)
     vector_store = HybridVectorStore(embedder)
-    scheduler = DailySyncScheduler(settings, vector_store)
+    router = ClaudeRouter(settings)
+    vision_service = VisionService(settings, router)
+    escalation_service = EscalationService(vector_store)
+    rag_service = RagService(settings, vector_store, router, escalation_service)
+    scheduler = DailySyncScheduler(settings, vector_store, vision_service=vision_service)
 
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
@@ -36,13 +49,27 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
 
     app_instance = FastAPI(
         title="AI Tech Consultant — Task 1: The Knowledge Brain",
-        version="0.1.0",
+        version="0.2.0",
         description="Polite, multimodal, daily-synced product knowledge memory and API.",
         lifespan=lifespan,
     )
     app_instance.state.settings = settings
     app_instance.state.vector_store = vector_store
+    app_instance.state.llm_router = router
+    app_instance.state.vision_service = vision_service
+    app_instance.state.escalation_service = escalation_service
+    app_instance.state.rag_service = rag_service
     app_instance.state.scheduler = scheduler
+
+    @app_instance.exception_handler(LlmCredentialError)
+    async def llm_cred_handler(_: Request, exc: LlmCredentialError) -> JSONResponse:
+        body = ApiResponse[None](
+            success=False,
+            message="LLM credentials are missing or unconfigured.",
+            data=None,
+            error=ErrorDetail(code="LLM_ERROR", details=str(exc)),
+        )
+        return JSONResponse(status_code=503, content=body.model_dump())
 
     @app_instance.exception_handler(HTTPException)
     async def http_exc_handler(_: Request, exc: HTTPException) -> JSONResponse:
@@ -70,6 +97,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     app_instance.include_router(health_router)
     app_instance.include_router(crawl_router)
     app_instance.include_router(articles_router)
+    app_instance.include_router(ask_router)
+    app_instance.include_router(escalations_router)
+    app_instance.include_router(admin_api_router)
+    app_instance.include_router(mcp_router)
+    app_instance.include_router(ui_router)
     return app_instance
 
 

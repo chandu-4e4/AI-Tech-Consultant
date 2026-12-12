@@ -10,7 +10,7 @@ import re
 import time
 import uuid
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 import aiosqlite
@@ -21,6 +21,11 @@ from app.config import Settings
 from app.db.database import utc_now_iso
 from app.db.vector_store import ChunkInput, HybridVectorStore
 from app.models.schemas import CrawlJobSummary
+from app.services.vision import (
+    VisionService,
+    captioned_images_to_chunks,
+    save_captioned_images,
+)
 
 
 @dataclass(frozen=True)
@@ -43,6 +48,7 @@ class ParsedArticle:
     clean_markdown: str
     content_hash: str
     image_urls: list[str]
+    image_items: list[tuple[str, str]] = field(default_factory=list)
 
 
 def deterministic_article_id(url: str) -> str:
@@ -151,10 +157,10 @@ def _html_to_markdown(body_el: Tag) -> str:
     return "\n\n".join(lines)
 
 
-def _extract_content_images(body_el: Tag, base_url: str) -> list[str]:
-    """Extract deduplicated content image URLs while skipping icons/logos/tracking pixels."""
+def _extract_content_images(body_el: Tag, base_url: str) -> list[tuple[str, str]]:
+    """Extract deduplicated (image_url, alt_text) pairs while skipping icons/logos/tracking pixels."""
     seen: set[str] = set()
-    urls: list[str] = []
+    items: list[tuple[str, str]] = []
     skip_tokens = ("logo", "avatar", "icon", "favicon", "spinner", "pixel", "badge")
 
     for img in body_el.find_all("img"):
@@ -175,10 +181,14 @@ def _extract_content_images(body_el: Tag, base_url: str) -> list[str]:
         if height_str.isdigit() and int(height_str) < 48:
             continue
 
+        raw_alt = img.get("alt")
+        alt_val = raw_alt[0] if isinstance(raw_alt, list) else raw_alt
+        alt_text = (alt_val or "").strip()
+
         if resolved not in seen:
             seen.add(resolved)
-            urls.append(resolved)
-    return urls
+            items.append((resolved, alt_text))
+    return items
 
 
 def parse_article_html(html: str, url: str) -> ParsedArticle:
@@ -204,7 +214,8 @@ def parse_article_html(html: str, url: str) -> ParsedArticle:
     )
     assert isinstance(body_el, Tag)
 
-    image_urls = _extract_content_images(body_el, url)
+    image_items = _extract_content_images(body_el, url)
+    image_urls = [item[0] for item in image_items]
     clean_markdown = _html_to_markdown(body_el)
     content_hash = hashlib.sha256(f"{title}\n{category}\n{folder}\n{clean_markdown}".encode("utf-8")).hexdigest()
 
@@ -217,6 +228,7 @@ def parse_article_html(html: str, url: str) -> ParsedArticle:
         clean_markdown=clean_markdown,
         content_hash=content_hash,
         image_urls=image_urls,
+        image_items=image_items,
     )
 
 
@@ -369,13 +381,58 @@ class PoliteHttpFetcher:
         assert last_exc is not None
         raise last_exc
 
+    async def fetch_bytes(
+        self, url: str, check_robots: bool = False, max_retries: int = 3
+    ) -> tuple[bytes, str | None]:
+        """Fetch binary content (such as article screenshots) politely."""
+        validate_http_url(url)
+        if check_robots:
+            allowed = await self.is_allowed_by_robots(url)
+            if not allowed:
+                raise PermissionError(f"Blocked by robots.txt: {url}")
+
+        host = urlparse(url).netloc
+        last_exc: Exception | None = None
+        for attempt in range(max_retries):
+            async with self._semaphore:
+                await self._respect_rate_limit(host)
+                try:
+                    resp = await self._client.get(url)
+                    if resp.status_code in {429, 500, 502, 503, 504}:
+                        raise httpx.HTTPStatusError(
+                            f"Transient HTTP {resp.status_code}",
+                            request=resp.request,
+                            response=resp,
+                        )
+                    resp.raise_for_status()
+                    return resp.content, resp.headers.get("content-type")
+                except (httpx.HTTPStatusError, httpx.TransportError) as exc:
+                    last_exc = exc
+                    is_http_4xx = (
+                        isinstance(exc, httpx.HTTPStatusError)
+                        and exc.response.status_code not in {429, 500, 502, 503, 504}
+                    )
+                    if is_http_4xx or attempt == max_retries - 1:
+                        break
+                    backoff = (0.5 * (2**attempt)) + random.uniform(0.05, 0.25)
+                    await asyncio.sleep(backoff)
+
+        assert last_exc is not None
+        raise last_exc
+
 
 class CrawlerService:
     """Orchestrates polite, resumable crawls and stores articles + chunks in SQLite."""
 
-    def __init__(self, settings: Settings, vector_store: HybridVectorStore) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        vector_store: HybridVectorStore,
+        vision_service: VisionService | None = None,
+    ) -> None:
         self._settings = settings
         self._vector_store = vector_store
+        self._vision_service = vision_service
 
     async def collect_sitemap_entries(
         self,
@@ -402,6 +459,7 @@ class CrawlerService:
         parsed: ParsedArticle,
         sitemap_lastmod: str | None,
         source_type: str = "SITEMAP",
+        fetcher: PoliteHttpFetcher | None = None,
     ) -> tuple[str, bool]:
         """Insert or update an article and refresh its vector + FTS5 chunks. Returns (article_id, was_added)."""
         article_id = deterministic_article_id(parsed.url)
@@ -456,22 +514,46 @@ class CrawlerService:
                 ),
             )
 
-        # Store raw image links (multimodal captioning enriches these in Phase 2)
-        await conn.execute("DELETE FROM article_images WHERE article_id = ?", (article_id,))
-        for img_url in parsed.image_urls:
-            img_id = str(uuid.uuid4())
-            img_hash = hashlib.sha256(img_url.encode("utf-8")).hexdigest()
-            await conn.execute(
-                """
-                INSERT INTO article_images (
-                    id, article_id, image_url, image_hash, local_path,
-                    alt_text, caption_json, prompt_version, status, created_at
-                ) VALUES (?, ?, ?, ?, '', '', '{}', 'pending-phase2', 'ACTIVE', ?)
-                """,
-                (img_id, article_id, img_url, img_hash, now),
+        chunks = chunk_markdown(article_id, parsed)
+        captioned_imgs = []
+        if self._vision_service is not None and fetcher is not None and parsed.image_items:
+            captioned_imgs = await self._vision_service.process_article_images(
+                conn,
+                article_id=article_id,
+                article_title=parsed.title,
+                category=parsed.category,
+                folder=parsed.folder,
+                image_items=parsed.image_items,
+                fetch_bytes_fn=fetcher.fetch_bytes,
             )
 
-        chunks = chunk_markdown(article_id, parsed)
+        if captioned_imgs:
+            await save_captioned_images(conn, article_id, captioned_imgs)
+            chunks.extend(
+                captioned_images_to_chunks(
+                    article_id,
+                    parsed.title,
+                    parsed.url,
+                    parsed.category,
+                    parsed.folder,
+                    captioned_imgs,
+                )
+            )
+        else:
+            await conn.execute("DELETE FROM article_images WHERE article_id = ?", (article_id,))
+            for img_url, alt_text in parsed.image_items or [(u, "") for u in parsed.image_urls]:
+                img_id = str(uuid.uuid4())
+                img_hash = hashlib.sha256(img_url.encode("utf-8")).hexdigest()
+                await conn.execute(
+                    """
+                    INSERT INTO article_images (
+                        id, article_id, image_url, image_hash, local_path,
+                        alt_text, caption_json, prompt_version, status, created_at
+                    ) VALUES (?, ?, ?, ?, '', ?, '{}', 'uncaptioned', 'ACTIVE', ?)
+                    """,
+                    (img_id, article_id, img_url, img_hash, alt_text, now),
+                )
+
         await self._vector_store.replace_article_chunks(conn, article_id, chunks)
         return article_id, was_added
 
@@ -603,7 +685,9 @@ class CrawlerService:
                             (utc_now_iso(), page_id),
                         )
                         parsed = parse_article_html(html, page_url)
-                        _, was_added = await self.upsert_parsed_article(conn, parsed, lastmod)
+                        _, was_added = await self.upsert_parsed_article(
+                            conn, parsed, lastmod, fetcher=fetcher
+                        )
                         await conn.execute(
                             "UPDATE crawl_pages SET status = 'PROCESSED', last_error = NULL, updated_at = ? WHERE id = ?",
                             (utc_now_iso(), page_id),

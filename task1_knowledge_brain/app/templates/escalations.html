@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h2 style="margin-top:0;">Human Expert Escalation Queue</h2>
+  <p class="muted">Questions the Knowledge Brain could not answer with verified evidence. Answering here teaches the Brain immediately and can be undone anytime.</p>
+
+  {% set open_items = tasks | selectattr('status', 'equalto', 'OPEN') | list %}
+  {% if not open_items %}
+    <p class="muted">No open escalation tasks right now.</p>
+  {% else %}
+    {% for item in open_items %}
+      <div class="card" style="background:#fafcff;">
+        <div style="display:flex; justify-content:space-between; flex-wrap:wrap;">
+          <strong>{{ item.id }}</strong>
+          <span class="badge badge-warn">{{ item.status }} · from {{ item.caller_service }}</span>
+        </div>
+        <p style="margin:8px 0;"><strong>Question:</strong> {{ item.question }}</p>
+        <form method="post" action="/escalations/{{ item.id }}/resolve">
+          <label>Answered By</label>
+          <input type="text" name="answered_by" value="Product Expert" required />
+          <label>Verified Answer</label>
+          <textarea name="expert_answer" rows="3" required placeholder="Provide the verified steps or policy..."></textarea>
+          <button type="submit">Resolve &amp; Teach Memory</button>
+        </form>
+      </div>
+    {% endfor %}
+  {% endif %}
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0;">Learned Expert Knowledge History</h3>
+  {% set resolved_items = tasks | selectattr('status', 'equalto', 'RESOLVED') | list %}
+  {% if not resolved_items %}
+    <p class="muted">No resolved expert answers yet.</p>
+  {% else %}
+    <table>
+      <thead>
+        <tr>
+          <th>Task</th>
+          <th>Question</th>
+          <th>Expert Answer</th>
+          <th>Memory Status</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in resolved_items %}
+          <tr>
+            <td>{{ item.id }}<br /><span class="muted">{{ item.answered_by }}</span></td>
+            <td>{{ item.question }}</td>
+            <td>{{ item.expert_answer }}</td>
+            <td>
+              {% if item.knowledge_active %}
+                <span class="badge badge-ok">ACTIVE</span>
+              {% else %}
+                <span class="badge badge-bad">INACTIVE</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if item.knowledge_active %}
+                <form method="post" action="/escalations/{{ item.id }}/undo">
+                  <button type="submit" class="danger">Undo / Deactivate</button>
+                </form>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endif %}
+</div>
+{% endblock %}

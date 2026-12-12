@@ -144,17 +144,13 @@ class HybridVectorStore:
     def __init__(self, embedder: EmbeddingProvider) -> None:
         self._embedder = embedder
 
-    async def replace_article_chunks(
+    async def _insert_chunks(
         self,
         conn: aiosqlite.Connection,
-        article_id: str,
         chunks: Sequence[ChunkInput],
     ) -> int:
-        """Atomically purge prior chunks for an article and insert new embedded chunks."""
-        await self.purge_article_chunks(conn, article_id)
         if not chunks:
             return 0
-
         vectors = self._embedder.embed_texts([c.content for c in chunks])
         for chunk, vec in zip(chunks, vectors, strict=True):
             metadata = json.dumps(
@@ -193,6 +189,42 @@ class HybridVectorStore:
                 (chunk.chunk_id, chunk.title, chunk.category, chunk.folder, chunk.content),
             )
         return len(chunks)
+
+    async def replace_article_chunks(
+        self,
+        conn: aiosqlite.Connection,
+        article_id: str,
+        chunks: Sequence[ChunkInput],
+    ) -> int:
+        """Atomically purge prior chunks for an article and insert new embedded chunks."""
+        await self.purge_article_chunks(conn, article_id)
+        return await self._insert_chunks(conn, chunks)
+
+    async def upsert_expert_chunk(
+        self,
+        conn: aiosqlite.Connection,
+        chunk: ChunkInput,
+    ) -> None:
+        """Insert or replace an active expert-knowledge chunk."""
+        assert chunk.expert_knowledge_id is not None
+        await self.purge_expert_chunk(conn, chunk.expert_knowledge_id)
+        await self._insert_chunks(conn, [chunk])
+
+    async def purge_expert_chunk(
+        self, conn: aiosqlite.Connection, expert_knowledge_id: str
+    ) -> None:
+        """Remove vector and FTS5 rows belonging to an expert knowledge entry."""
+        cursor = await conn.execute(
+            "SELECT id FROM article_chunks WHERE expert_knowledge_id = ?",
+            (expert_knowledge_id,),
+        )
+        rows = await cursor.fetchall()
+        for row in rows:
+            await conn.execute("DELETE FROM chunks_fts WHERE chunk_id = ?", (row["id"],))
+        await conn.execute(
+            "DELETE FROM article_chunks WHERE expert_knowledge_id = ?",
+            (expert_knowledge_id,),
+        )
 
     async def purge_article_chunks(self, conn: aiosqlite.Connection, article_id: str) -> None:
         """Remove all vector and FTS5 rows belonging to an article."""

@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card">
+  <h2 style="margin-top:0;">Ask {{ product_name }}</h2>
+  <p class="muted">Grounded answers from help center articles, UI screenshots, and verified human expert answers.</p>
+  <form method="post" action="/ask">
+    <label for="question">Question</label>
+    <input id="question" name="question" type="text" required value="{{ question or '' }}" placeholder="e.g., How do I connect Stripe payments or change header logo?" />
+    <label for="category">Optional Category Filter</label>
+    <input id="category" name="category" type="text" value="{{ category or '' }}" placeholder="Leave blank to search all categories" />
+    <button type="submit">Ask Knowledge Brain</button>
+  </form>
+</div>
+
+{% if answer_data %}
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+    <h3 style="margin:0;">Answer</h3>
+    <div>
+      {% if answer_data.answered %}
+        <span class="badge badge-ok">Answered · {{ answer_data.confidence }}</span>
+      {% else %}
+        <span class="badge badge-warn">Unknown · Escalated to Human Expert</span>
+      {% endif %}
+      <span class="muted" style="margin-left:8px;">{{ answer_data.model_used }} ({{ answer_data.prompt_version }})</span>
+    </div>
+  </div>
+  <p style="white-space:pre-wrap; margin-top:12px;">{{ answer_data.answer }}</p>
+
+  {% if answer_data.escalation_task_id %}
+    <div class="alert alert-ok">
+      Created Expert Escalation Task <strong>{{ answer_data.escalation_task_id }}</strong>.
+      <a href="/escalations">Review in Expert Queue</a> or teach the Brain directly below.
+    </div>
+  {% endif %}
+
+  {% if answer_data.citations %}
+    <h4>Sources &amp; Screenshots ({{ answer_data.citations|length }})</h4>
+    {% for cit in answer_data.citations %}
+      <details>
+        <summary>{{ cit.title }} — <span class="muted">{{ cit.category }} &gt; {{ cit.folder }} ({{ cit.source_kind }})</span></summary>
+        {% if cit.url %}
+          <p class="muted" style="margin:6px 0;">URL: <a href="{{ cit.url }}" target="_blank" rel="noopener">{{ cit.url }}</a></p>
+        {% endif %}
+        <p style="margin:6px 0;">{{ cit.snippet }}</p>
+        {% for cap in cit.image_captions %}
+          <p class="muted"><strong>Screenshot note:</strong> {{ cap }}</p>
+        {% endfor %}
+        {% for img in cit.image_urls %}
+          <img class="thumb" src="{{ img }}" alt="Article screenshot" />
+        {% endfor %}
+      </details>
+    {% endfor %}
+  {% endif %}
+
+  <details style="margin-top:16px;">
+    <summary>Teach / Correct this Answer (Flows directly into Knowledge Brain)</summary>
+    <form method="post" action="/teach" style="margin-top:12px;">
+      <input type="hidden" name="question" value="{{ answer_data.question }}" />
+      <input type="hidden" name="task_id" value="{{ answer_data.escalation_task_id or '' }}" />
+      <label for="answered_by">Your Name / Role</label>
+      <input id="answered_by" name="answered_by" type="text" value="Support Lead" required />
+      <label for="expert_answer">Verified Correct Answer</label>
+      <textarea id="expert_answer" name="expert_answer" rows="4" required placeholder="Enter the verified answer so the Knowledge Brain learns it for future questions..."></textarea>
+      <button type="submit">Save to Knowledge Brain</button>
+    </form>
+  </details>
+</div>
+{% endif %}
+{% endblock %}

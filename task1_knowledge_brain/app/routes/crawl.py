@@ -26,7 +26,8 @@ async def start_or_resume_crawl(
     """Start a polite sitemap crawl or resume an interrupted crawl job."""
     settings = request.app.state.settings
     vector_store = request.app.state.vector_store
-    crawler = CrawlerService(settings, vector_store)
+    vision_service = request.app.state.vision_service
+    crawler = CrawlerService(settings, vector_store, vision_service=vision_service)
 
     conn = await open_db(settings.db_path)
     try:
@@ -53,7 +54,8 @@ async def get_crawl_job(job_id: str, request: Request) -> ApiResponse[CrawlJobSu
     """Return status and progress counts for a crawl or sync job."""
     settings = request.app.state.settings
     vector_store = request.app.state.vector_store
-    crawler = CrawlerService(settings, vector_store)
+    vision_service = request.app.state.vision_service
+    crawler = CrawlerService(settings, vector_store, vision_service=vision_service)
 
     conn = await open_db(settings.db_path)
     try:
@@ -77,7 +79,8 @@ async def trigger_sync(
     """Run incremental sitemap diff sync (ADDED / UPDATED / UNCHANGED / REMOVED)."""
     settings = request.app.state.settings
     vector_store = request.app.state.vector_store
-    sync_service = SyncService(settings, vector_store)
+    vision_service = request.app.state.vision_service
+    sync_service = SyncService(settings, vector_store, vision_service=vision_service)
 
     conn = await open_db(settings.db_path)
     try:
