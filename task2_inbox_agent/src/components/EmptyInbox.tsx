@@ -23,8 +23,8 @@ export default function EmptyInbox({ search, label }: { search: boolean; label: 
       <circle cx="46" cy="34" r="4" fill="#a696ff"/><circle cx="174" cy="94" r="3" fill="#58bfa2"/>
     </svg>
     <h2>{search ? "No matching messages" : label === "Inbox" ? "Your inbox is empty" : "Nothing here yet"}</h2>
-    <p>{search ? "Try another sender or subject." : label === "Inbox"
-      ? "Customer emails will appear here when they?re added."
+    <p>{search ? "Try another search or clear your filters." : label === "Inbox"
+      ? "Customer emails will appear here when they’re added."
       : "There are no messages in this view."}</p>
     {(search || label !== "Inbox") && <Link href="/">Back to inbox</Link>}
   </div>;

@@ -1,24 +1,44 @@
-import { and, desc, eq, like, or, notInArray, count } from "drizzle-orm";
+import { and, desc, eq, notInArray, count, sql } from "drizzle-orm";
 import { inbox } from "@/db";
 import { emails } from "@/db/schema";
-import type { Queue } from "@/schemas/inbox";
+import { queue } from "@/schemas/inbox";
+import type { ListQuery } from "@/schemas/ingestion";
 
-export function mailbox(view: Queue, term: string) {
+const filters = {
+  inbox: notInArray(emails.status, ["CLOSED", "FOLLOW_UP_PENDING"]),
+  drafts: eq(emails.status, "DRAFT_READY"),
+  review: eq(emails.status, "NEEDS_HUMAN_INPUT"),
+  followups: eq(emails.status, "FOLLOW_UP_PENDING"),
+  closed: eq(emails.status, "CLOSED"),
+  all: undefined,
+};
+
+const summary = {
+  id: emails.id, sender_name: emails.senderName, sender_email: emails.senderEmail,
+  subject: emails.subject, status: emails.status, received_at: emails.receivedAt,
+  category: emails.category, urgency: emails.urgency,
+};
+
+export function emailById(id: string) {
+  return inbox().select({ ...summary, body: emails.body, thread_id: emails.threadId,
+    sentiment: emails.sentiment }).from(emails).where(eq(emails.id, id)).get();
+}
+
+export function mailbox({ view, status, category, urgency, q, page, limit }: ListQuery) {
   const db = inbox();
-  const filters = {
-    inbox: notInArray(emails.status, ["CLOSED", "FOLLOW_UP_PENDING"]),
-    drafts: eq(emails.status, "DRAFT_READY"),
-    review: eq(emails.status, "NEEDS_HUMAN_INPUT"),
-    followups: eq(emails.status, "FOLLOW_UP_PENDING"),
-    closed: eq(emails.status, "CLOSED"),
-  };
-  const totals = {} as Record<Queue, number>;
-  for (const key of Object.keys(filters) as Queue[]) {
-    totals[key] = db.select({ n: count() }).from(emails).where(filters[key]).get()?.n ?? 0;
-  }
-  const pattern = "%" + term + "%";
-  const rows = db.select().from(emails).where(and(filters[view], term ? or(
-    like(emails.senderName, pattern), like(emails.senderEmail, pattern), like(emails.subject, pattern),
-  ) : undefined)).orderBy(desc(emails.receivedAt)).limit(50).all();
-  return { totals, rows };
+  const totals = Object.fromEntries(queue.options.map(key => [
+    key, db.select({ n: count() }).from(emails).where(filters[key]).get()?.n ?? 0,
+  ]));
+  // instr treats user-entered % and _ as literal text.
+  const where = and(filters[view], status && eq(emails.status, status),
+    category && eq(emails.category, category), urgency && eq(emails.urgency, urgency),
+    q ? sql`instr(lower(${emails.senderName} || char(10) || ${emails.senderEmail} ||
+      char(10) || ${emails.subject} || char(10) || ${emails.body}), lower(${q})) > 0` : undefined);
+  const total = db.select({ n: count() }).from(emails).where(where).get()?.n ?? 0;
+  const pages = Math.max(1, Math.ceil(total / limit));
+  const current = Math.min(page, pages);
+  const rows = db.select({ ...summary, preview: sql<string>`substr(${emails.body}, 1, 160)` })
+    .from(emails).where(where).orderBy(desc(emails.receivedAt), desc(emails.id))
+    .limit(limit).offset((current - 1) * limit).all();
+  return { totals, rows, total, pages, page: current, limit };
 }

@@ -466,6 +466,10 @@ Standard envelope and error codes follow Section 3.4 across all endpoints.
 7. **Follow-Up Memory:**
    - Automatically creates `follow_ups` reminders for quotes, new project proposals, unresolved bugs, or explicit "check back next week" promises, with due date and one-click completion.
 
+#### Phase 3.2 ingestion contract
+
+New mail enters RECEIVED only. Manual POST /api/v1/emails and POST /api/v1/emails/import share the five required fields sender_name, sender_email, subject, body, received_at (ISO 8601 with offset). Accept UTF-8 JSON arrays or CSV files, at most 2 MiB and 500 records. Return imported, duplicate and invalid counts with row-level issues. POST /api/v1/emails/seed reads the locally prepared data/seed_emails.json through the same validation. Use a deterministic email primary key for retries. List and detail views are read-only. Classifying, drafting and sending are outside this increment.
+
 ### 6.2 Task 2 Database Schemas (`task2_inbox_agent/data/inbox.db` via Drizzle ORM)
 
 - **`emails`**
