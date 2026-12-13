@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import signal
 import subprocess
@@ -63,7 +64,7 @@ def build_services() -> list[ServiceSpec]:
             cwd=ROOT_DIR / "task2_inbox_agent",
             health_url=os.getenv("TASK2_BASE_URL", "http://localhost:3002").rstrip("/")
             + "/api/v1/health",
-            command=[npm, "run", "dev", "--", "--port", "3002"],
+            command=[npm, "run", "dev"],
             ready_marker=ROOT_DIR / "task2_inbox_agent" / "package.json",
         ),
         ServiceSpec(
@@ -84,6 +85,23 @@ def check_health(url: str, timeout: float = 2.0) -> bool:
         with urllib.request.urlopen(url, timeout=timeout) as resp:
             return resp.status == 200
     except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+
+
+def already_running(svc: ServiceSpec) -> bool:
+    """Reuse a local instance only when its API confirms the service identity."""
+    expected = {"task1": "task1_knowledge_brain", "task2": "task2_inbox_agent"}
+    if svc.key not in expected:
+        return False
+    try:
+        with urllib.request.urlopen(svc.health_url, timeout=2) as response:
+            envelope = json.load(response)
+            return bool(
+                isinstance(envelope, dict) and envelope.get("success") is True
+                and isinstance(envelope.get("data"), dict)
+                and envelope["data"].get("service") == expected[svc.key]
+            )
+    except (ValueError, OSError):
         return False
 
 
@@ -142,14 +160,24 @@ def main() -> int:
         print("[ERROR] No implemented services found to launch.")
         return 1
 
+    for svc in active_specs:
+        if svc.key == "task2" and not (svc.cwd / "node_modules" / "next" / "package.json").exists():
+            print(f"[ERROR] Run {_npm_command()} ci in {svc.cwd} before launching Task 2.")
+            return 1
+
     procs: list[tuple[ServiceSpec, subprocess.Popen[bytes]]] = []
     try:
         for svc in active_specs:
+            if already_running(svc):
+                print(f"[REUSE] {svc.name} at {svc.health_url}")
+                continue
             print(f"[START] {svc.name} in {svc.cwd}")
             proc = subprocess.Popen(svc.command, cwd=str(svc.cwd))
             procs.append((svc, proc))
 
-        health = wait_for_health(active_specs, timeout_seconds=30.0)
+        if not procs:
+            return 0
+        health = wait_for_health(active_specs, timeout_seconds=60.0)
         for svc in active_specs:
             state = "READY" if health[svc.key] else "UNHEALTHY"
             print(f"[{state}] {svc.name}: {svc.health_url}")
@@ -166,9 +194,12 @@ def main() -> int:
         print("\n[STOP] Shutting down services...")
         return 0
     finally:
-        for _, proc in procs:
+        for svc, proc in procs:
             if proc.poll() is None:
-                if os.name == "nt":
+                if os.name == "nt" and svc.key == "task2":
+                    # npm.cmd starts a child Next server. Stop only our process tree.
+                    subprocess.run(["taskkill.exe", "/PID", str(proc.pid), "/T", "/F"], check=False)
+                elif os.name == "nt":
                     proc.terminate()
                 else:
                     proc.send_signal(signal.SIGTERM)
