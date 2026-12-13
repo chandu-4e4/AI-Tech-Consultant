@@ -2,14 +2,17 @@ import { ArrowLeft, RefreshCw, Search } from "lucide-react";
 import { categories, statuses } from "@/schemas/inbox";
 import type { ListQuery } from "@/schemas/ingestion";
 import { emailById, mailbox } from "@/services/mailbox";
+import ProcessButton from "./ProcessButton";
+import TriagePanel from "./TriagePanel";
 import EmptyInbox from "./EmptyInbox";
 
-const display = (value: string) => value.toLowerCase().replaceAll("_", " ");
+import { display } from "./Knowledge";
 const date = (value: string) => new Intl.DateTimeFormat("en-GB", {
   dateStyle: "medium", timeStyle: "short", timeZone: "UTC",
 }).format(new Date(value)) + " UTC";
 
-export default function MailList({ query, data, selected, label }: {
+export default function MailList({ query, data, selected, label, offline = false }: {
+  offline?: boolean;
   query: ListQuery; data: ReturnType<typeof mailbox>; selected?: string; label: string;
 }) {
   const { rows, page, total, pages, limit } = data;
@@ -31,6 +34,8 @@ export default function MailList({ query, data, selected, label }: {
         <p><time dateTime={message.received_at}>{date(message.received_at)}</time>
           <span className="state">{display(message.status)}</span></p>
         <article>{message.body}</article>
+        {message.status === "RECEIVED" && <ProcessButton id={message.id} offline={offline}/>}
+        {message.triage && <TriagePanel result={message.triage} raw={message.subject + "\n" + message.body}/>}
       </>}
     </section>;
   }

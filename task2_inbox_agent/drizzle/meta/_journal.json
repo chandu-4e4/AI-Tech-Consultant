@@ -8,6 +8,13 @@
       "when": 1797126419461,
       "tag": "0000_hot_domino",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797129730193,
+      "tag": "0001_silky_raider",
+      "breakpoints": true
     }
   ]
 }

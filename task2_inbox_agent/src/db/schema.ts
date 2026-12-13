@@ -96,6 +96,15 @@ export const llmTelemetry = sqliteTable("llm_telemetry", {
   costInr: real("cost_inr").notNull().default(0),
   latencyMs: integer("latency_ms").notNull(),
   success: integer("success", { mode: "boolean" }).notNull(),
+  costBasis: text("cost_basis").notNull().default("UNVERIFIED"),
   executionMode: text("execution_mode", { enum: ["OFFLINE MOCK MODE", "LIVE"] }).notNull(),
   createdAt: timestamp(),
+});
+
+// A claim exists only while work is active. Completion keeps the result for audit.
+export const emailTriage = sqliteTable("email_triage", {
+  emailId: text("email_id").primaryKey().notNull().references(() => emails.id),
+  owner: text("owner"),
+  expiresAt: integer("expires_at"),
+  result: text("result_json", { mode: "json" }).$type<import("../schemas/triage").TriageResult>(),
 });

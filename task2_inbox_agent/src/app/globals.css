@@ -116,3 +116,25 @@ input[type=file]::file-selector-button { margin-right: 12px; color: #5944d1; cur
   dialog { padding: 18px; }
   .entry, .entry label { min-width: 0; }
 }
+
+.reader .processing, .triage { margin-top: 22px; }
+.processing dialog p { margin: 16px 0; }
+.triage { padding: 20px; background: #f8f8fc; border-radius: 12px; }
+.triage h3 { font-size: 16px; font-weight: 650; margin-block: 12px; }
+.triage dl { display: grid; grid-template-columns: repeat(auto-fit,minmax(125px,1fr)); gap: 12px; }
+.triage dt { color: #636982; font-size: 12px; }
+.triage dd { font-weight: 600; text-transform: capitalize; }
+.triage blockquote { background: white; border-left: 3px solid #9886ed; padding: 14px; margin-block: 14px; }
+.triage small { margin-top: 10px; }
+
+.reader, .triage, .triage section, .triage blockquote, .triage dl > div { min-width: 0; overflow-wrap: anywhere; }
+.reader article { white-space: pre-wrap; }
+.reader .state, .mailrow .state, .filters select, .triage dd { text-transform: none; }
+.triage a { white-space: normal; overflow-wrap: anywhere; }
+.triage ul { padding-inline-start: 18px; }
+.knowledge-text { line-height: 1.6; margin-block: 10px; }
+.knowledge-text h4 { margin-block: 14px 6px; }
+@media (max-width: 540px) {
+  .reader, .triage, .triage blockquote { padding: 12px; }
+  .triage dl { grid-template-columns: 1fr; }
+}

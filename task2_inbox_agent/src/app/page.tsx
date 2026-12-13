@@ -4,6 +4,7 @@ import { BrainCircuit, CalendarClock, CheckCircle2, FilePenLine, Inbox, MailOpen
 import { queue, type Queue } from "@/schemas/inbox";
 import { healthReport } from "@/services/health";
 import { mailbox } from "@/services/mailbox";
+import ProcessButton from "@/components/ProcessButton";
 import AddEmail from "@/components/AddEmail";
 import MailList from "@/components/MailList";
 import { emailId, listQuery } from "@/schemas/ingestion";
@@ -62,11 +63,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
         <div className="flex items-center gap-3 flex-wrap">
           {report.data.offline_mock_mode && <b className="mock">OFFLINE MOCK MODE</b>}
           <span className="pill"><ShieldCheck size={16}/>Auto-send off</span>
+          {!selected.data && <ProcessButton offline={report.data.offline_mock_mode}/>}
           <AddEmail/>
         </div>
       </header>
       {!brain.online && <p className="warning" role="status">Knowledge Brain is unavailable. You can still browse saved email.</p>}
-      <MailList label={label} query={query.data} data={data} selected={selected.data}/>
+      <MailList offline={report.data.offline_mock_mode} label={label} query={query.data} data={data} selected={selected.data}/>
     </main>
   </div>;
 }

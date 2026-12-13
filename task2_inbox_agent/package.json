@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:integration": "node tests/triage.integration.mts",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {

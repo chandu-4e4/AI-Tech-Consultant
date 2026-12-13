@@ -1,6 +1,6 @@
 import { and, desc, eq, notInArray, count, sql } from "drizzle-orm";
 import { inbox } from "@/db";
-import { emails } from "@/db/schema";
+import { emails, emailTriage } from "@/db/schema";
 import { queue } from "@/schemas/inbox";
 import type { ListQuery } from "@/schemas/ingestion";
 
@@ -21,7 +21,9 @@ const summary = {
 
 export function emailById(id: string) {
   return inbox().select({ ...summary, body: emails.body, thread_id: emails.threadId,
-    sentiment: emails.sentiment }).from(emails).where(eq(emails.id, id)).get();
+    sentiment: emails.sentiment, triage: emailTriage.result, kb_gap_flagged: emails.kbGapFlagged,
+    injection_risk: emails.injectionRisk }).from(emails)
+    .leftJoin(emailTriage, eq(emailTriage.emailId, emails.id)).where(eq(emails.id, id)).get();
 }
 
 export function mailbox({ view, status, category, urgency, q, page, limit }: ListQuery) {

@@ -9,11 +9,14 @@ export function ok(data: unknown, message: string, status = 200) {
 export function failure(error: unknown) {
   const status = error instanceof InputError ? error.status : 500;
   const message = error instanceof InputError ? error.message : "Mailbox operation failed.";
-  const code = status === 500 ? "INTERNAL_ERROR" : status === 404 ? "NOT_FOUND" : "INVALID_INPUT";
+  const code = status === 409 ? "INVALID_STATE_TRANSITION" : status === 500 ? "INTERNAL_ERROR" : status === 404 ? "NOT_FOUND" : "INVALID_INPUT";
   return Response.json({ success: false, message, data: null, error: { code, details: message } }, { status });
 }
 
 export function checkOrigin(request: Request) {
+  if (request.headers.get("sec-fetch-site") === "cross-site") {
+    throw new InputError("Cross-site submissions are disabled.", 403);
+  }
   const origin = request.headers.get("origin");
   if (origin && origin !== new URL(request.url).origin && origin !== "http://" + request.headers.get("host")) {
     throw new InputError("Cross-origin submissions are disabled.", 403);

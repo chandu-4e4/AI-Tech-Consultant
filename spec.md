@@ -470,6 +470,10 @@ Standard envelope and error codes follow Section 3.4 across all endpoints.
 
 New mail enters RECEIVED only. Manual POST /api/v1/emails and POST /api/v1/emails/import share the five required fields sender_name, sender_email, subject, body, received_at (ISO 8601 with offset). Accept UTF-8 JSON arrays or CSV files, at most 2 MiB and 500 records. Return imported, duplicate and invalid counts with row-level issues. POST /api/v1/emails/seed reads the locally prepared data/seed_emails.json through the same validation. Use a deterministic email primary key for retries. List and detail views are read-only. Classifying, drafting and sending are outside this increment.
 
+#### Phase 3.3 explicit triage
+
+Only POST /api/v1/emails/{id}/process and POST /api/v1/emails/process-pending initiate processing. Claim RECEIVED mail via email_triage (email_id primary key, owner, expires_at, result_json) with at most two concurrent claims per database and ten emails per batch. A successful classification ends at TRIAGED. Uncertain, unsafe or failed processing advances through TRIAGED to NEEDS_HUMAN_INPUT within one transaction. Store classification, evidence provenance and review reason. Never draft, send or create expert tasks here. Fast Claude handles classification and balanced Claude selects a read-only Knowledge Brain tool. In offline mode use deterministic decisions and require an offline Task 1 before asking. Report estimated live costs from API usage, with unpriced models explicitly marked.
+
 ### 6.2 Task 2 Database Schemas (`task2_inbox_agent/data/inbox.db` via Drizzle ORM)
 
 - **`emails`**

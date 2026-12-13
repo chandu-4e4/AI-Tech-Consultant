@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { askData, searchData, type Decision, type Evidence } from "@/schemas/triage";
+import { Review } from "./claudeRouter";
 
 const health = z.object({
   success: z.literal(true),
@@ -29,4 +31,71 @@ export async function checkBrain(base: string, request: typeof fetch = fetch) {
     if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 50 * (attempt + 1)));
   }
   return { online: false, articles: null } as const;
+}
+
+
+export class BrainClient {
+  constructor(private readonly base: string, private readonly offline: boolean,
+    private readonly request: typeof fetch = fetch, private readonly timeout = 10000) {}
+
+  private async call<T>(path: "search" | "ask" | "health", schema: z.ZodType<T>, body?: object): Promise<T> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const response = await this.request(this.base + "/api/v1/" + path, {
+          method: body ? "POST" : "GET", headers: { "Content-Type": "application/json" },
+          body: body && JSON.stringify(body), signal: AbortSignal.timeout(this.timeout),
+          cache: "no-store", redirect: "error",
+        });
+        if (response.ok) {
+          const simulated = response.headers.get("X-Model-Mode") === "OFFLINE MOCK MODE";
+          if (this.offline !== simulated) throw new Review("KB_MODE_MISMATCH");
+          const result = z.object({ success: z.literal(true), data: schema, error: z.null() })
+            .safeParse(await response.json());
+          if (!result.success) throw new Review("KB_INVALID_RESPONSE");
+          return result.data.data;
+        }
+        if (response.status < 500 && response.status !== 429) throw new Review("KB_UNAVAILABLE");
+      } catch (error) {
+        if (error instanceof Review) throw error;
+        if (error instanceof SyntaxError) throw new Review("KB_INVALID_RESPONSE");
+      }
+      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 150 * 2 ** attempt));
+    }
+    throw new Review("KB_UNAVAILABLE");
+  }
+
+  async search(query: string) {
+    return this.call("search", searchData, { query, top_k: 5 });
+  }
+
+  async ask(question: string) {
+    return this.call("ask", askData, {
+      question, caller_service: "TASK2_INBOX", top_k: 5, auto_escalate: false,
+    });
+  }
+
+  async execute({ name, input: { question } }: Decision): Promise<Evidence> {
+    let hits: z.infer<typeof searchData>["hits"] = [];
+    // Confirm the server mode before /ask, which can invoke a paid model.
+    if (name === "lookup_knowledge_base") {
+      const search = await this.search(question);
+      if (search.query !== question) throw new Review("KB_INVALID_RESPONSE");
+      hits = search.hits;
+      if (!search.hits.length) throw new Review("KB_GAP");
+    } else {
+      await this.call("health", health.shape.data);
+    }
+    const response = await this.ask(question);
+    if (response.question !== question || (response.model_used === "OFFLINE MOCK MODE") !== this.offline) {
+      throw new Review("KB_INVALID_RESPONSE");
+    }
+    if (!response.answered || !response.citations.length ||
+        response.confidence === "UNKNOWN" || response.confidence === "LOW") throw new Review("KB_GAP");
+    const citations = response.citations.map(source => {
+      const match = hits.find(h => h.chunk_id === source.chunk_id && h.article_id === source.article_id);
+      // Expand only a verified prefix of the same cited chunk returned by Task 1.
+      return match?.content.startsWith(source.snippet) ? { ...source, snippet: match.content } : source;
+    });
+    return { ...response, citations, tool: name };
+  }
 }
