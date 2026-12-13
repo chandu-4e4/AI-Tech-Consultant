@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+from html import escape
+from markupsafe import Markup
 from typing import Any
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -11,11 +14,38 @@ from app.config import TASK_ROOT
 from app.db.database import open_db, utc_now_iso
 from app.models.schemas import AskRequest, CustomDocumentRequest
 from app.services.crawler import CrawlerService
-from app.services.sync_scheduler import SyncService
+from app.services.sync_scheduler import DailySyncScheduler
 
 
 router = APIRouter(include_in_schema=False)
 templates = Jinja2Templates(directory=str(TASK_ROOT / "app" / "templates"))
+
+
+def safe_markdown(text: str) -> Markup:
+    """Escape input first. Only emit fixed tags, never user-controlled attributes."""
+    lines = []
+    in_list = False
+    for raw in text.splitlines():
+        line = escape(raw)
+        line = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", line)
+        line = re.sub(r"(?<!\*)\*([^*]+)\*", r"<em>\1</em>", line)
+        line = re.sub(r"`([^`]+)`", r"<code>\1</code>", line)
+        item = re.match(r"^[-*] (.+)", line)
+        if bool(item) != in_list:
+            in_list = bool(item)
+            lines.append("<ul>" if in_list else "</ul>")
+        if item:
+            lines.append(f"<li>{item[1]}</li>")
+        elif re.match(r"^#{1,6} ", line):
+            lines.append(f"<h4>{line.lstrip('# ')}</h4>")
+        elif line:
+            lines.append(f"<p>{line}</p>")
+    if in_list:
+        lines.append("</ul>")
+    return Markup("".join(lines))
+
+
+templates.env.filters["safe_markdown"] = safe_markdown
 
 
 async def _common_context(request: Request) -> dict[str, Any]:
@@ -197,9 +227,13 @@ async def ui_admin(request: Request) -> HTMLResponse:
             "active_chunks": await _count("SELECT COUNT(*) FROM article_chunks WHERE status = 'ACTIVE'"),
             "active_images": await _count("SELECT COUNT(*) FROM article_images WHERE status = 'ACTIVE' AND caption_json != '{}'"),
         }
-        job_cur = await conn.execute("SELECT * FROM crawl_jobs ORDER BY started_at DESC LIMIT 10")
+        job_cur = await conn.execute(
+            "SELECT j.*, (SELECT COUNT(*) FROM crawl_pages WHERE job_id=j.id AND status='FAILED') AS failed_count "
+            "FROM crawl_jobs j ORDER BY (job_type='DAILY_SYNC' AND status='RUNNING') DESC, "
+            "started_at DESC, j.rowid DESC LIMIT 10"
+        )
         jobs = [dict(r) for r in await job_cur.fetchall()]
-        met_cur = await conn.execute("SELECT COALESCE(SUM(cost_inr), 0) AS inr FROM llm_telemetry")
+        met_cur = await conn.execute("SELECT COALESCE(SUM(cost_inr), 0) AS inr FROM llm_telemetry WHERE execution_mode='LIVE'")
         met_row = await met_cur.fetchone()
         metrics = {"total_cost_inr": float(met_row["inr"]) if met_row else 0.0}
     finally:
@@ -211,6 +245,7 @@ async def ui_admin(request: Request) -> HTMLResponse:
             "active_nav": "admin",
             "stats": stats,
             "jobs": jobs,
+            "sync_active": any(j["job_type"] == "DAILY_SYNC" and j["status"] == "RUNNING" for j in jobs),
             "metrics": metrics,
             "default_sitemap": settings.kb_sitemap_url,
             "flash_ok": request.query_params.get("ok"),
@@ -222,20 +257,20 @@ async def ui_admin(request: Request) -> HTMLResponse:
 
 @router.post("/admin/sync")
 async def ui_trigger_sync(request: Request) -> RedirectResponse:
-    settings = request.app.state.settings
-    sync_service = SyncService(
-        settings, request.app.state.vector_store, vision_service=request.app.state.vision_service
-    )
-    conn = await open_db(settings.db_path)
+    manager: DailySyncScheduler = request.app.state.scheduler
     try:
-        try:
-            diff = await sync_service.run_incremental_sync(conn)
-            msg = f"Sync+done:+added={diff.added}+updated={diff.updated}+removed={diff.removed}"
-            return RedirectResponse(url=f"/admin?ok={msg}", status_code=303)
-        except Exception as exc:
-            return RedirectResponse(url=f"/admin?err={str(exc)[:120]}", status_code=303)
-    finally:
-        await conn.close()
+        await manager.trigger()
+    except ValueError:
+        return RedirectResponse("/admin?err=Check+sitemap+or+refresh+sync+status", status_code=303)
+    return RedirectResponse("/admin#sync", status_code=303)
+
+
+@router.post("/admin/sync/{job_id}/cancel")
+async def ui_cancel_sync(job_id: str, request: Request) -> RedirectResponse:
+    manager: DailySyncScheduler = request.app.state.scheduler
+    if not await manager.cancel(job_id):
+        return RedirectResponse("/admin?err=Sync+no+longer+active+on+this+worker", status_code=303)
+    return RedirectResponse("/admin#sync", status_code=303)
 
 
 @router.post("/admin/crawl")

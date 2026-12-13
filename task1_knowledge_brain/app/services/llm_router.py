@@ -70,9 +70,12 @@ class ClaudeRouter:
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
+        self.run_cost_usd = 0.0
 
     def resolve_model(self, tier: str, model_override: str | None = None) -> str:
         """Resolve tier ('fast' | 'balanced') or explicit model name."""
+        if self._settings.offline_mock_mode:
+            return "OFFLINE MOCK MODE"
         if model_override:
             return model_override
         if tier == "fast":
@@ -92,13 +95,14 @@ class ClaudeRouter:
         latency_ms: int,
         success: bool,
     ) -> None:
+        self.run_cost_usd += cost_usd
         await conn.execute(
             """
             INSERT INTO llm_telemetry (
                 id, operation, model, prompt_id, prompt_version,
                 input_tokens, output_tokens, cost_usd, cost_inr,
-                latency_ms, success, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                latency_ms, success, created_at, execution_mode
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 str(uuid.uuid4()),
@@ -113,6 +117,7 @@ class ClaudeRouter:
                 latency_ms,
                 1 if success else 0,
                 utc_now_iso(),
+                "OFFLINE MOCK MODE" if self._settings.offline_mock_mode else "LIVE",
             ),
         )
 
@@ -139,10 +144,9 @@ class ClaudeRouter:
             if offline_builder is None:
                 raise RuntimeError(f"No offline_builder provided for operation={operation}")
             parsed = offline_builder()
-            latency_ms = max(1, int((time.perf_counter() - start) * 1000))
-            in_tok = max(20, len(str(user_content)) // 4)
-            out_tok = max(20, len(parsed.model_dump_json()) // 4)
-            cost_usd = estimate_cost_usd(model, in_tok, out_tok)
+            latency_ms = int((time.perf_counter() - start) * 1000)
+            in_tok = out_tok = 0
+            cost_usd = 0.0
             await self._log_telemetry(
                 conn,
                 operation,

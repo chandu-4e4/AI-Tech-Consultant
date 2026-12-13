@@ -76,16 +76,16 @@ async def get_metrics(request: Request) -> ApiResponse[MetricsSummary]:
     try:
         cur = await conn.execute(
             """
-            SELECT operation, model, prompt_version,
+            SELECT execution_mode, operation, CASE WHEN execution_mode='UNVERIFIED' THEN 'UNVERIFIED HISTORY' ELSE model END AS model, prompt_version,
                    COUNT(*) AS calls,
                    SUM(success) AS success_count,
                    SUM(input_tokens) AS total_input_tokens,
                    SUM(output_tokens) AS total_output_tokens,
-                   SUM(cost_usd) AS total_cost_usd,
-                   SUM(cost_inr) AS total_cost_inr,
+                   SUM(CASE WHEN execution_mode='LIVE' THEN cost_usd ELSE 0 END) AS total_cost_usd,
+                   SUM(CASE WHEN execution_mode='LIVE' THEN cost_inr ELSE 0 END) AS total_cost_inr,
                    AVG(latency_ms) AS avg_latency_ms
             FROM llm_telemetry
-            GROUP BY operation, model, prompt_version
+            GROUP BY execution_mode, operation, model, prompt_version
             ORDER BY calls DESC
             """
         )
@@ -93,6 +93,7 @@ async def get_metrics(request: Request) -> ApiResponse[MetricsSummary]:
         breakdown = [
             ModelMetricRow(
                 operation=str(r["operation"]),
+                execution_mode=str(r["execution_mode"]),
                 model=str(r["model"]),
                 prompt_version=str(r["prompt_version"]),
                 calls=int(r["calls"]),

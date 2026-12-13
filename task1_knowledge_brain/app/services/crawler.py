@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import ssl
 import random
 import re
 import time
 import uuid
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from urllib.parse import urljoin, urlparse
 from urllib.robotparser import RobotFileParser
 import aiosqlite
@@ -110,9 +111,13 @@ def extract_hierarchy_from_soup(soup: BeautifulSoup, url: str) -> tuple[str, str
             crumbs = [el.get_text(" ", strip=True) for el in found if el.get_text(strip=True)]
             break
 
+    # Folder links identify the parent pair even when the current page is linked.
+    for idx, link in enumerate(found):
+        if idx and "/folders/" in str(link.get("href", "")):
+            return found[idx - 1].get_text(" ", strip=True), link.get_text(" ", strip=True)
     # Drop generic home links
     filtered = [
-        c for c in crumbs if c.lower() not in {"home", "support", "solution center", "help center", "knowledge base"}
+        c for c in crumbs if not c.lower().endswith(" home") and c.lower() not in {"home", "support", "solution center", "help center", "knowledge base"}
     ]
     if len(filtered) >= 2:
         return filtered[0], filtered[1]
@@ -161,17 +166,26 @@ def _extract_content_images(body_el: Tag, base_url: str) -> list[tuple[str, str]
     """Extract deduplicated (image_url, alt_text) pairs while skipping icons/logos/tracking pixels."""
     seen: set[str] = set()
     items: list[tuple[str, str]] = []
-    skip_tokens = ("logo", "avatar", "icon", "favicon", "spinner", "pixel", "badge")
+    decorative = re.compile(
+        r"countdown|marketplacebanner|(?:^|[^a-z0-9])(?:logo|avatar|icons?|favicon|spinner|pixel|badge|"
+        r"ads?|advertisements?|banners?|promos?|promotional|holiday.sale|tracking|decorative)(?:[^a-z0-9]|$)", re.I
+    )
 
     for img in body_el.find_all("img"):
-        raw_src = img.get("src") or img.get("data-src")
+        raw_src = img.get("data-src") or img.get("src")
         src_val = raw_src[0] if isinstance(raw_src, list) else raw_src
         src = (src_val or "").strip()
         if not src or src.startswith("data:"):
             continue
         resolved = urljoin(base_url, src)
-        lowered = resolved.lower()
-        if any(tok in lowered for tok in skip_tokens):
+        if urlparse(resolved).scheme not in {"http", "https"} or resolved.endswith("/hit"):
+            continue
+        labels = " ".join(str(p.get("class", "")) for p in [img, *img.parents])
+        name = urlparse(resolved).path
+        description = f"{name} {img.get('alt', '')}"
+        if decorative.search(labels) or (
+            decorative.search(description) and not re.search(r"screenshot|screen.shot|settings", description, re.I)
+        ):
             continue
 
         width_str = str(img.get("width") or "").strip().rstrip("px")
@@ -201,12 +215,12 @@ def parse_article_html(html: str, url: str) -> ParsedArticle:
     if " | " in title and soup.select_one("h1") is None:
         title = title.split(" | ")[0].strip()
 
-    for noise in soup.select("script, style, noscript, nav, footer, header"):
+    for noise in soup.select("script, style, noscript, nav, footer, header, .article-footer-content, .breadcrumb, aside, .promos-container"):
         noise.decompose()
 
     body_el = (
-        soup.select_one("article")
-        or soup.select_one(".article-body")
+        soup.select_one(".article-description, .article-body, .solution-article-content, .fr-view")
+        or soup.select_one("article")
         or soup.select_one(".solution-article")
         or soup.select_one("main")
         or soup.body
@@ -243,28 +257,21 @@ def chunk_markdown(
     if not text:
         text = parsed.title
 
-    paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
+    if max_chars <= 0 or overlap_chars < 0:
+        raise ValueError("Invalid chunk size or overlap")
+    overlap = min(overlap_chars, max_chars // 2)
     chunks_text: list[str] = []
-    current = ""
-
-    for para in paragraphs:
-        if len(current) + len(para) + 2 <= max_chars:
-            current = f"{current}\n\n{para}".strip()
-        else:
-            if current:
-                chunks_text.append(current)
-                tail = current[-overlap_chars:] if overlap_chars > 0 else ""
-                current = f"{tail}\n\n{para}".strip()
-            else:
-                # Hard wrap oversized single paragraph
-                start = 0
-                while start < len(para):
-                    end = start + max_chars
-                    chunks_text.append(para[start:end])
-                    start = max(end - overlap_chars, end) if end < len(para) else end
-                current = ""
-    if current:
-        chunks_text.append(current)
+    start = 0
+    while start < len(text):
+        end = min(start + max_chars, len(text))
+        if end < len(text):
+            boundary = text.rfind("\n\n", start + max_chars * 3 // 4, end)
+            if boundary > start + overlap:
+                end = boundary
+        chunks_text.append(text[start:end])
+        if end == len(text):
+            break
+        start = end - overlap
 
     return [
         ChunkInput(
@@ -277,8 +284,8 @@ def chunk_markdown(
             url=parsed.url,
             category=parsed.category,
             folder=parsed.folder,
-            content=f"{parsed.title} ({parsed.category} > {parsed.folder})\n\n{chunk_body}",
-            image_urls=parsed.image_urls,
+            content=chunk_body,
+            image_urls=[],
         )
         for idx, chunk_body in enumerate(chunks_text)
     ]
@@ -296,12 +303,16 @@ class PoliteHttpFetcher:
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(
             timeout=settings.crawl_timeout_seconds,
-            follow_redirects=True,
+            verify=ssl.create_default_context(),
+            follow_redirects=False,
             headers={"User-Agent": settings.crawl_user_agent},
         )
         self._semaphore = asyncio.Semaphore(settings.crawl_max_concurrency)
         self._host_locks: dict[str, asyncio.Lock] = {}
         self._last_request_at: dict[str, float] = {}
+        self._robots_errors: dict[str, str] = {}
+        self.skipped_images = 0
+        self.image_cache: dict[str, tuple[bytes, str | None]] = {}
         self._robots_cache: dict[str, RobotFileParser] = {}
 
     async def close(self) -> None:
@@ -331,17 +342,39 @@ class PoliteHttpFetcher:
         """Check robots.txt for the target host (caches per scheme+netloc)."""
         parsed = urlparse(url)
         origin = f"{parsed.scheme}://{parsed.netloc}"
+        if origin in self._robots_errors:
+            raise PermissionError(self._robots_errors[origin])
         rp = self._robots_cache.get(origin)
         if rp is None:
             rp = RobotFileParser()
             robots_url = f"{origin}/robots.txt"
             try:
-                resp = await self.fetch_text(robots_url, check_robots=False)
+                resp = await self.fetch_text(robots_url, check_robots=False, max_retries=1)
+                if resp.lstrip().startswith("<"):
+                    raise ValueError("Unexpected HTML")
                 rp.parse(resp.splitlines())
-            except Exception:
-                rp.parse([])
+            except (httpx.HTTPError, ValueError) as exc:
+                status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                if status in {404, 410}:
+                    rp.parse([])
+                elif status in {401, 403}:
+                    rp.parse(["User-agent: *", "Disallow: /"])
+                else:
+                    message = f"robots.txt unavailable for {origin} ({status or type(exc).__name__})"
+                    self._robots_errors[origin] = message
+                    raise PermissionError(message) from exc
             self._robots_cache[origin] = rp
         return rp.can_fetch(self._settings.crawl_user_agent, url)
+
+    async def allowed_images(self, page: ParsedArticle) -> ParsedArticle:
+        """Skip explicit denials, but propagate unavailable permissions for safe retry."""
+        allowed = []
+        for src, alt in page.image_items:
+            if await self.is_allowed_by_robots(src):
+                allowed.append((src, alt))
+            else:
+                self.skipped_images += 1
+        return replace(page, image_items=allowed, image_urls=[src for src, _ in allowed])
 
     async def fetch_text(self, url: str, check_robots: bool = True, max_retries: int = 3) -> str:
         """Fetch text content politely with retries + jitter on 429/5xx."""
@@ -358,7 +391,7 @@ class PoliteHttpFetcher:
             async with self._semaphore:
                 await self._respect_rate_limit(host)
                 try:
-                    resp = await self._client.get(url)
+                    resp = await self._client.get(url, follow_redirects=False)
                     if resp.status_code in {429, 500, 502, 503, 504}:
                         raise httpx.HTTPStatusError(
                             f"Transient HTTP {resp.status_code}",
@@ -382,9 +415,11 @@ class PoliteHttpFetcher:
         raise last_exc
 
     async def fetch_bytes(
-        self, url: str, check_robots: bool = False, max_retries: int = 3
+        self, url: str, check_robots: bool = True, max_retries: int = 3
     ) -> tuple[bytes, str | None]:
         """Fetch binary content (such as article screenshots) politely."""
+        if url in self.image_cache:
+            return self.image_cache.pop(url)
         validate_http_url(url)
         if check_robots:
             allowed = await self.is_allowed_by_robots(url)
@@ -397,7 +432,7 @@ class PoliteHttpFetcher:
             async with self._semaphore:
                 await self._respect_rate_limit(host)
                 try:
-                    resp = await self._client.get(url)
+                    resp = await self._client.get(url, follow_redirects=False)
                     if resp.status_code in {429, 500, 502, 503, 504}:
                         raise httpx.HTTPStatusError(
                             f"Transient HTTP {resp.status_code}",
@@ -442,8 +477,8 @@ class CrawlerService:
     ) -> list[SitemapEntry]:
         """Recursively resolve sitemapindex and urlset XML documents."""
         if max_depth <= 0:
-            return []
-        xml_text = await fetcher.fetch_text(sitemap_url, check_robots=False)
+            raise ValueError("Incomplete sitemap index")
+        xml_text = await fetcher.fetch_text(sitemap_url)
         child_sitemaps, entries = parse_sitemap_xml(xml_text)
         all_entries = list(entries)
         for child_url in child_sitemaps:
@@ -451,7 +486,14 @@ class CrawlerService:
             all_entries.extend(child_entries)
         # Deduplicate keeping last entry
         dedup: dict[str, SitemapEntry] = {e.url: e for e in all_entries}
-        return list(dedup.values())
+        # Only narrow a known structured collection. Keep arbitrary documentation paths.
+        roots = {url.split("/solutions/articles/")[0] + "/solutions"
+                 for url in dedup if "/solutions/articles/" in url}
+        eligible = [entry for url, entry in dedup.items()
+                if not any(url.rstrip("/") in {root, root.removesuffix("/solutions") + "/home"}
+                           or (url.startswith(root + "/") and not url.startswith(root + "/articles/"))
+                           for root in roots)]
+        return sorted(eligible, key=lambda e: "/articles/" not in urlparse(e.url).path)
 
     async def upsert_parsed_article(
         self,
@@ -465,8 +507,10 @@ class CrawlerService:
         article_id = deterministic_article_id(parsed.url)
         now = utc_now_iso()
 
-        cur = await conn.execute("SELECT id, content_hash, status FROM articles WHERE id = ?", (article_id,))
+        cur = await conn.execute("SELECT id, content_hash, status, source_type FROM articles WHERE id = ?", (article_id,))
         existing = await cur.fetchone()
+        if existing and existing["source_type"] != source_type:
+            raise ValueError("Article source conflict")
         was_added = existing is None
 
         if existing is None:
@@ -527,7 +571,7 @@ class CrawlerService:
                 fetch_bytes_fn=fetcher.fetch_bytes,
             )
 
-        if captioned_imgs:
+        if self._vision_service is not None and fetcher is not None:
             await save_captioned_images(conn, article_id, captioned_imgs)
             chunks.extend(
                 captioned_images_to_chunks(
@@ -580,6 +624,7 @@ class CrawlerService:
             updated_count=int(row["updated_count"]),
             removed_count=int(row["removed_count"]),
             failed_count=failed_count,
+            skipped_images=int(row["skipped_images"]),
             error_message=row["error_message"],
             started_at=str(row["started_at"]),
             finished_at=row["finished_at"],
@@ -602,11 +647,15 @@ class CrawlerService:
         try:
             if resume_job_id:
                 existing = await self.get_job_summary(conn, resume_job_id)
-                if existing is None:
+                if existing is None or existing.job_type != "FULL_CRAWL":
                     raise ValueError(f"Crawl job not found: {resume_job_id}")
                 job_id = resume_job_id
                 await conn.execute(
-                    "UPDATE crawl_jobs SET status = 'RUNNING', error_message = NULL WHERE id = ?",
+                    "UPDATE crawl_pages SET status='PENDING' WHERE job_id=? AND status IN ('FAILED','FETCHED')",
+                    (job_id,),
+                )
+                await conn.execute(
+                    "UPDATE crawl_jobs SET status = 'RUNNING', finished_at = NULL, error_message = NULL WHERE id = ?",
                     (job_id,),
                 )
                 await conn.commit()
@@ -651,7 +700,7 @@ class CrawlerService:
                     """
                     SELECT id, url, lastmod, retry_count
                     FROM crawl_pages
-                    WHERE job_id = ? AND status IN ('PENDING', 'FAILED')
+                    WHERE job_id = ? AND status = 'PENDING'
                     ORDER BY id ASC
                     LIMIT ?
                     """,
@@ -662,7 +711,11 @@ class CrawlerService:
                     await conn.execute(
                         """
                         UPDATE crawl_jobs
-                        SET status = 'COMPLETED', finished_at = ?
+                        SET status = CASE WHEN EXISTS (
+                            SELECT 1 FROM crawl_pages WHERE job_id=crawl_jobs.id AND status='FAILED'
+                        ) THEN 'FAILED' ELSE 'COMPLETED' END,
+                        error_message = (SELECT last_error FROM crawl_pages
+                            WHERE job_id=crawl_jobs.id AND status='FAILED' LIMIT 1), finished_at = ?
                         WHERE id = ?
                         """,
                         (utc_now_iso(), job_id),
@@ -674,10 +727,12 @@ class CrawlerService:
                 updated_delta = 0
                 processed_delta = 0
 
+                await conn.execute("BEGIN")
                 for row in batch_rows:
                     page_id = int(row["id"])
                     page_url = str(row["url"])
                     lastmod = row["lastmod"]
+                    await conn.execute("SAVEPOINT crawl_page")
                     try:
                         html = await fetcher.fetch_text(page_url)
                         await conn.execute(
@@ -685,6 +740,8 @@ class CrawlerService:
                             (utc_now_iso(), page_id),
                         )
                         parsed = parse_article_html(html, page_url)
+                        if self._vision_service:
+                            parsed = await fetcher.allowed_images(parsed)
                         _, was_added = await self.upsert_parsed_article(
                             conn, parsed, lastmod, fetcher=fetcher
                         )
@@ -692,12 +749,15 @@ class CrawlerService:
                             "UPDATE crawl_pages SET status = 'PROCESSED', last_error = NULL, updated_at = ? WHERE id = ?",
                             (utc_now_iso(), page_id),
                         )
+                        await conn.execute("RELEASE crawl_page")
                         processed_delta += 1
                         if was_added:
                             added_delta += 1
                         else:
                             updated_delta += 1
                     except Exception as exc:
+                        await conn.execute("ROLLBACK TO crawl_page")
+                        await conn.execute("RELEASE crawl_page")
                         await conn.execute(
                             """
                             UPDATE crawl_pages
@@ -713,12 +773,13 @@ class CrawlerService:
                     UPDATE crawl_jobs
                     SET processed_urls = processed_urls + ?,
                         added_count = added_count + ?,
-                        updated_count = updated_count + ?
+                        updated_count = updated_count + ?, skipped_images = skipped_images + ?
                     WHERE id = ?
                     """,
-                    (processed_delta, added_delta, updated_delta, job_id),
+                    (processed_delta, added_delta, updated_delta, fetcher.skipped_images, job_id),
                 )
                 await conn.commit()
+                fetcher.skipped_images = 0
                 batches_done += 1
 
             summary = await self.get_job_summary(conn, job_id)

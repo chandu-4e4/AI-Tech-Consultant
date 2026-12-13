@@ -138,10 +138,36 @@ class _CandidateRow:
     cosine: float
 
 
+def evidence_terms(text: str) -> set[str]:
+    text = re.sub(r"\bset\s+up\b", " ", text, flags=re.I)
+    stop = set("do did a an the how what which why can could for from this that with and are does where "
+               "when was you your have into inside shown appears use using screenshot settings "
+               "would should about configure enable change set get add edit".split())
+    terms = {w.removesuffix("s") if len(w) > 4 else w
+             for w in re.findall(r"\w{2,}", text.lower()) if w not in stop}
+    return terms or set(re.findall(r"\w{3,}", text.lower()))
+
+
+_SETUP = re.compile(r"\b(?:set\s*up|configure|enable|activate|configuration)\b", re.I)
+
+
+def setup_support(body: str, terms: set[str]) -> float:
+    """Reward instructions acting on the topic, ignoring incidental purpose clauses."""
+    best = 0
+    for action in _SETUP.finditer(body):
+        # Bound the object to a short local phrase, never across sentences.
+        phrase = re.split(r"[.!?;\n]|\b(?:for|before|after|to)\b",
+                          body[action.end():action.end() + 120], maxsplit=1, flags=re.I)[0]
+        target = " ".join(phrase.split()[:8])
+        best = max(best, len(terms & evidence_terms(target)))
+    return best / len(terms) if best >= 2 else 0.0
+
+
 class HybridVectorStore:
     """Manages atomic chunk indexing, deletion, and Reciprocal Rank Fusion search."""
 
-    def __init__(self, embedder: EmbeddingProvider) -> None:
+    def __init__(self, embedder: EmbeddingProvider, *, live: bool = False) -> None:
+        self._live = live
         self._embedder = embedder
 
     async def _insert_chunks(
@@ -250,12 +276,21 @@ class HybridVectorStore:
         q_vec = query_vecs[0]
 
         sql = """
-            SELECT c.id, c.source_kind, c.article_id, c.content, c.embedding_blob, c.metadata_json
+            SELECT a.source_type, a.url, c.id, c.source_kind, c.article_id, c.content, c.embedding_blob, c.metadata_json
             FROM article_chunks c
             LEFT JOIN articles a ON c.article_id = a.id
             WHERE c.status = 'ACTIVE'
               AND (c.article_id IS NULL OR a.status = 'ACTIVE')
         """
+        # Unversioned legacy captions may have come from a mock run.
+        if self._live:
+            sql += """
+              AND (c.source_kind != 'IMAGE_CAPTION' OR EXISTS (
+                  SELECT 1 FROM article_images i WHERE i.article_id=c.article_id
+                  AND i.status='ACTIVE' AND i.prompt_version LIKE 'live:%'
+                  AND i.image_url=json_extract(c.metadata_json, '$.image_urls[0]')
+              ))
+            """
         params: list[str] = []
         cursor = await conn.execute(sql, params)
         rows = await cursor.fetchall()
@@ -266,6 +301,11 @@ class HybridVectorStore:
         vector_scored: list[tuple[str, float]] = []
 
         for row in rows:
+            # Older samples may still contain portal navigation and promotional chunks.
+            if row["source_type"] == "SITEMAP" and re.search(
+                r"/support/(?:home|solutions(?:/(?:folders/)?\d+)?)/?$", str(row["url"])
+            ):
+                continue
             meta = json.loads(row["metadata_json"])
             row_category = str(meta.get("category", "Uncategorized"))
             if category and row_category.lower() != category.lower():
@@ -325,6 +365,10 @@ class HybridVectorStore:
                     fts_ranks[cid] = rank_idx
                     rank_idx += 1
 
+        terms = evidence_terms(query)
+        if not terms:
+            return []
+        setup_query = bool(_SETUP.search(query))
         rrf_k = 60.0
         fused: list[tuple[str, float]] = []
         for cid, info in candidates.items():
@@ -335,12 +379,31 @@ class HybridVectorStore:
                 rrf += 1.0 / (rrf_k + fts_ranks[cid])
             # Blend cosine similarity slightly so ordering breaks ties cleanly
             blended = rrf + max(0.0, info.cosine) * 0.01
+            body = info.content
+            if info.source_kind == "IMAGE_CAPTION" and body.startswith("[Screenshot in "):
+                body = body.partition("\n")[2]
+            matched = terms & evidence_terms(body)
+            title_match = terms & evidence_terms(info.title)
+            support = matched if info.source_kind == "IMAGE_CAPTION" else matched | title_match
+            coverage = len(support) / len(terms)
+            if coverage < 0.4 or not support:
+                continue
+            blended += coverage * 0.10 + len(matched) / len(terms) * 0.04
+            if info.source_kind != "IMAGE_CAPTION":
+                blended += len(title_match) / len(terms) * 0.025
+            elif "screenshot" in query.lower():
+                blended += 0.04
+            if setup_query:
+                # Direct action-object matches carry the same weight as topic coverage.
+                blended += 0.10 * setup_support(body, terms)
             fused.append((cid, blended))
 
         fused.sort(key=lambda item: item[1], reverse=True)
 
         hits: list[SearchHit] = []
         for cid, score in fused[:top_k]:
+            if score < fused[0][1] * 0.70:
+                break
             info = candidates[cid]
             hits.append(
                 SearchHit(
@@ -353,7 +416,7 @@ class HybridVectorStore:
                     folder=info.folder,
                     content=info.content,
                     score=round(score, 6),
-                    image_urls=list(info.image_urls),
+                    image_urls=list(info.image_urls) if info.source_kind == "IMAGE_CAPTION" else [],
                 )
             )
         return hits

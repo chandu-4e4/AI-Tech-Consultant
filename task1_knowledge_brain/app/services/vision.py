@@ -8,6 +8,7 @@ import json
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from collections.abc import Awaitable, Callable
 from urllib.parse import urlparse
 import aiosqlite
 
@@ -73,7 +74,7 @@ class VisionService:
         category: str,
         folder: str,
         image_items: list[tuple[str, str]],
-        fetch_bytes_fn: object,
+        fetch_bytes_fn: Callable[[str], Awaitable[tuple[bytes, str | None]]],
         model_override: str | None = None,
     ) -> list[CaptionedImage]:
         """Download, deduplicate, and caption screenshots for an article."""
@@ -84,14 +85,12 @@ class VisionService:
         self._settings.images_dir.mkdir(parents=True, exist_ok=True)
         results: list[CaptionedImage] = []
 
+        version = ("mock:" if self._settings.offline_mock_mode else "live:") + prompt.version
         for img_url, alt_text in image_items:
-            try:
-                raw_bytes, content_type = await fetch_bytes_fn(img_url)  # type: ignore[operator]
-            except Exception:
-                continue
+            raw_bytes, content_type = await fetch_bytes_fn(img_url)
 
             if not raw_bytes or len(raw_bytes) > MAX_IMAGE_BYTES:
-                continue
+                raise ValueError("Empty or oversized image")
 
             media_type = _infer_media_type(content_type, img_url)
             ext = ALLOWED_MIME_TYPES.get(media_type, ".png")
@@ -105,10 +104,10 @@ class VisionService:
                 """
                 SELECT caption_json, prompt_version
                 FROM article_images
-                WHERE image_hash = ? AND caption_json != '{}' AND status = 'ACTIVE'
+                WHERE image_hash = ? AND prompt_version = ? AND caption_json != '{}' AND status = 'ACTIVE'
                 LIMIT 1
                 """,
-                (image_hash,),
+                (image_hash, version),
             )
             dup_row = await dup_cur.fetchone()
             if dup_row is not None:
@@ -137,9 +136,9 @@ class VisionService:
                 def _offline_caption() -> ImageCaptionOutput:
                     label = alt_text.strip() or f"Screenshot from {article_title}"
                     return ImageCaptionOutput(
-                        summary=f"{label} showing settings in {category} > {folder}.",
+                        summary=f"OFFLINE MOCK MODE: {label}",
                         menu_path=f"{category} > {folder}",
-                        ui_elements=["Save Changes", "Settings Panel"],
+                        ui_elements=[],
                         settings_shown=[label],
                         visible_text=label,
                     )
@@ -157,7 +156,7 @@ class VisionService:
                     offline_builder=_offline_caption,
                 )
                 caption = call_res.parsed
-                used_prompt_version = prompt.version
+                used_prompt_version = version
 
             results.append(
                 CaptionedImage(

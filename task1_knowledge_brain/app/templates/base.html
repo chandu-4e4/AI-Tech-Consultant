@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  {% if sync_active|default(false) %}<meta http-equiv="refresh" content="5">{% endif %}
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{{ page_title }} — Knowledge Brain</title>
@@ -104,6 +105,11 @@
   </style>
 </head>
 <body>
+{% if request.app.state.settings.offline_mock_mode %}
+<div role="status" style="background:#fff1bc;color:#402e00;padding:1em;text-align:center">
+<strong>OFFLINE MOCK MODE</strong> &middot; Simulated responses and captions. No Claude API calls.
+</div>
+{% endif %}
   <header>
     <div class="brand">Knowledge Brain · {{ company_name }}</div>
     <nav>

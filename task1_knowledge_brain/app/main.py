@@ -31,7 +31,7 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     """Build and configure the FastAPI application."""
     settings = custom_settings or get_settings()
     embedder = build_embedder(settings.embedding_provider, settings.offline_mock_mode)
-    vector_store = HybridVectorStore(embedder)
+    vector_store = HybridVectorStore(embedder, live=not settings.offline_mock_mode)
     router = ClaudeRouter(settings)
     vision_service = VisionService(settings, router)
     escalation_service = EscalationService(vector_store)
@@ -41,11 +41,11 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
         await init_db(settings.db_path)
-        scheduler.start()
+        await scheduler.start()
         try:
             yield
         finally:
-            scheduler.shutdown()
+            await scheduler.shutdown()
 
     app_instance = FastAPI(
         title="AI Tech Consultant — Task 1: The Knowledge Brain",
@@ -53,6 +53,16 @@ def create_app(custom_settings: Settings | None = None) -> FastAPI:
         description="Polite, multimodal, daily-synced product knowledge memory and API.",
         lifespan=lifespan,
     )
+    if settings.offline_mock_mode:
+        from starlette.middleware.base import RequestResponseEndpoint
+        from starlette.responses import Response
+
+        @app_instance.middleware("http")
+        async def label_mock(request: Request, call_next: RequestResponseEndpoint) -> Response:
+            response = await call_next(request)
+            response.headers["X-Model-Mode"] = "OFFLINE MOCK MODE"
+            return response
+
     app_instance.state.settings = settings
     app_instance.state.vector_store = vector_store
     app_instance.state.llm_router = router

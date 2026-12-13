@@ -9,7 +9,7 @@ import aiosqlite
 
 from app.config import Settings
 from app.db.database import utc_now_iso
-from app.db.vector_store import HybridVectorStore
+from app.db.vector_store import HybridVectorStore, evidence_terms
 from app.models.schemas import (
     ArticleSummary,
     AskRequest,
@@ -39,6 +39,21 @@ def _lexical_overlap(query: str, hits: list[SearchHit]) -> float:
     return best
 
 
+def _strong_evidence(question: str, cited: list[SearchHit], ranked: list[SearchHit]) -> bool:
+    """Reserve HIGH for broad support in the cited body and a clear source lead."""
+    terms = evidence_terms(question)
+    if not terms or not cited:
+        return False
+    lead = cited[0]
+    if len(terms & evidence_terms(lead.content)) / len(terms) < 0.8:
+        return False
+    source = lead.article_id or lead.chunk_id
+    return not any(
+        (hit.article_id or hit.chunk_id) != source and hit.score >= lead.score * 0.90
+        for hit in ranked
+    )
+
+
 class RagService:
     """Handles custom docs ingestion and grounded Q&A with citations + escalation."""
 
@@ -59,6 +74,20 @@ class RagService:
         cur = await conn.execute("SELECT key, value FROM brain_config")
         return {str(r["key"]): str(r["value"]) for r in await cur.fetchall()}
 
+    async def deactivate_document(self, conn: aiosqlite.Connection, article_id: str) -> bool:
+        """Keep the original document for audit while removing all searchable data."""
+        now = utc_now_iso()
+        cursor = await conn.execute(
+            "UPDATE articles SET status='REMOVED', removed_at=?, updated_at=? "
+            "WHERE id=? AND source_type='CUSTOM_DOC' AND status='ACTIVE'", (now, now, article_id)
+        )
+        if not cursor.rowcount:
+            await conn.rollback()
+            return False
+        await self._vector_store.purge_article_chunks(conn, article_id)
+        await conn.commit()
+        return True
+
     async def ingest_custom_document(
         self,
         conn: aiosqlite.Connection,
@@ -73,8 +102,11 @@ class RagService:
             f"{payload.title}\n{payload.category}\n{payload.folder}\n{payload.content}".encode("utf-8")
         ).hexdigest()
 
-        cur = await conn.execute("SELECT id FROM articles WHERE id = ?", (article_id,))
-        if await cur.fetchone() is None:
+        cur = await conn.execute("SELECT source_type FROM articles WHERE id = ?", (article_id,))
+        existing = await cur.fetchone()
+        if existing and existing[0] != "CUSTOM_DOC":
+            raise ValueError("A custom document cannot replace a sitemap article")
+        if existing is None:
             await conn.execute(
                 """
                 INSERT INTO articles (
@@ -149,7 +181,7 @@ class RagService:
         placeholders = ",".join("?" for _ in article_ids)
         cur = await conn.execute(
             f"""
-            SELECT article_id, caption_json
+            SELECT article_id, image_url, caption_json
             FROM article_images
             WHERE article_id IN ({placeholders}) AND status = 'ACTIVE' AND caption_json != '{{}}'
             """,
@@ -157,7 +189,7 @@ class RagService:
         )
         mapping: dict[str, list[str]] = {}
         for row in await cur.fetchall():
-            aid = str(row["article_id"])
+            aid = str(row["article_id"]) + ":" + str(row["image_url"])
             try:
                 cap = json.loads(str(row["caption_json"]))
                 summary = str(cap.get("summary", "")).strip()
@@ -179,7 +211,7 @@ class RagService:
         hits = await self._vector_store.search(
             conn,
             query=payload.question,
-            top_k=payload.top_k,
+            top_k=max(2, payload.top_k),
             category=payload.category,
         )
 
@@ -208,7 +240,7 @@ class RagService:
                         hits.append(extra_hit)
                         seen_ids.add(extra_hit.chunk_id)
             hits.sort(key=lambda h: h.score, reverse=True)
-            hits = hits[: payload.top_k]
+            hits = hits[: max(2, payload.top_k)]
             overlap = _lexical_overlap(payload.question, hits)
 
         if not hits or overlap < threshold:
@@ -220,6 +252,7 @@ class RagService:
                     caller_service=payload.caller_service,
                     context={"reason": "insufficient_kb_evidence", "overlap": round(overlap, 3)},
                 )
+            await conn.commit()
             return AskResponseData(
                 question=payload.question,
                 answered=False,
@@ -243,6 +276,8 @@ class RagService:
             soul_instructions=config.get("soul_instructions", "Answer strictly from context."),
         )
 
+        ranked = hits
+        hits = hits[:payload.top_k]
         context_lines = []
         for h in hits:
             context_lines.append(
@@ -259,9 +294,9 @@ class RagService:
             top = hits[0]
             return RagSynthesisOutput(
                 answered=True,
-                confidence="HIGH" if overlap >= 0.35 else "MEDIUM",
+                confidence="HIGH" if _strong_evidence(payload.question, [top], ranked) else "MEDIUM",
                 answer=f"Based on '{top.title}': {top.content[:400]}",
-                cited_chunk_ids=[h.chunk_id for h in hits[:2]],
+                cited_chunk_ids=[top.chunk_id],
                 missing_info_note="",
             )
 
@@ -280,7 +315,12 @@ class RagService:
         )
         synth: RagSynthesisOutput = call_res.parsed
 
-        if not synth.answered or synth.confidence == "UNKNOWN":
+        cited_hits = [h for h in hits if h.chunk_id in synth.cited_chunk_ids]
+        if set(synth.cited_chunk_ids) - {h.chunk_id for h in cited_hits}:
+            cited_hits = []
+        if not cited_hits and synth.answered:
+            synth.answer = "I could not verify the answer against the retrieved sources."
+        if not synth.answered or synth.confidence == "UNKNOWN" or not cited_hits:
             task_id = None
             if payload.auto_escalate:
                 task_id = await self._escalations.create_task(
@@ -302,10 +342,8 @@ class RagService:
                 prompt_version=f"{call_res.prompt_id}:{call_res.prompt_version}",
             )
 
-        hit_by_id = {h.chunk_id: h for h in hits}
-        cited_hits = [hit_by_id[cid] for cid in synth.cited_chunk_ids if cid in hit_by_id]
-        if not cited_hits:
-            cited_hits = hits[:2]
+        if synth.confidence == "HIGH" and not _strong_evidence(payload.question, cited_hits, ranked):
+            synth.confidence = "MEDIUM"
 
         article_ids = [h.article_id for h in cited_hits if h.article_id]
         cap_map = await self._load_image_captions_for_articles(conn, article_ids)
@@ -321,7 +359,7 @@ class RagService:
                 folder=h.folder,
                 snippet=h.content[:280],
                 image_urls=h.image_urls,
-                image_captions=cap_map.get(h.article_id or "", []),
+                image_captions=[cap for url in h.image_urls for cap in cap_map.get(f"{h.article_id}:{url}", [])],
             )
             for h in cited_hits
         ]

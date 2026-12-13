@@ -69,6 +69,7 @@ class CrawlJobSummary(BaseModel):
     updated_count: int
     removed_count: int
     failed_count: int = 0
+    skipped_images: int = 0
     error_message: str | None = None
     started_at: str
     finished_at: str | None = None
@@ -79,11 +80,13 @@ class SyncDiffSummary(BaseModel):
 
     job_id: str
     sitemap_url: str
+    status: Literal["RUNNING", "PAUSED", "COMPLETED", "FAILED"] = "COMPLETED"
     added: int
     updated: int
     unchanged: int
     removed: int
     failed: int
+    skipped_images: int = 0
 
 
 class ArticleSummary(BaseModel):
@@ -268,6 +271,7 @@ class BrainConfigUpdate(BaseModel):
 class ModelMetricRow(BaseModel):
     """Aggregated telemetry for one operation/model/prompt_version combination."""
 
+    execution_mode: str = "UNVERIFIED"
     operation: str
     model: str
     prompt_version: str

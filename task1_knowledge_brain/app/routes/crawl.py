@@ -12,7 +12,7 @@ from app.models.schemas import (
     SyncDiffSummary,
 )
 from app.services.crawler import CrawlerService
-from app.services.sync_scheduler import SyncService
+from app.services.sync_scheduler import DailySyncScheduler
 
 
 router = APIRouter(prefix="/api/v1", tags=["crawl-sync"])
@@ -76,22 +76,29 @@ async def trigger_sync(
     request: Request,
     sitemap_url: str | None = None,
 ) -> ApiResponse[SyncDiffSummary]:
-    """Run incremental sitemap diff sync (ADDED / UPDATED / UNCHANGED / REMOVED)."""
-    settings = request.app.state.settings
-    vector_store = request.app.state.vector_store
-    vision_service = request.app.state.vision_service
-    sync_service = SyncService(settings, vector_store, vision_service=vision_service)
-
-    conn = await open_db(settings.db_path)
+    """Start or join a background sync. Poll /crawl/jobs/{job_id} for progress."""
+    manager: DailySyncScheduler = request.app.state.scheduler
     try:
-        try:
-            diff = await sync_service.run_incremental_sync(conn, sitemap_url=sitemap_url)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return ApiResponse[SyncDiffSummary](
-            success=True,
-            message="Incremental sync completed.",
-            data=diff,
-        )
-    finally:
-        await conn.close()
+        job_id = await manager.trigger(sitemap_url)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    job = (await get_crawl_job(job_id, request)).data
+    assert job is not None
+    return ApiResponse[SyncDiffSummary](
+        message="Sync snapshot. Poll the crawl job for final counts.",
+        data=SyncDiffSummary(
+            job_id=job.id, sitemap_url=job.sitemap_url, status=job.status,
+            added=job.added_count, updated=job.updated_count, removed=job.removed_count,
+            unchanged=job.processed_urls - job.added_count - job.updated_count,
+            failed=job.failed_count, skipped_images=job.skipped_images,
+        ),
+    )
+
+
+@router.post("/sync/{job_id}/cancel", response_model=ApiResponse[CrawlJobSummary])
+async def cancel_sync(job_id: str, request: Request) -> ApiResponse[CrawlJobSummary]:
+    """Stop only the specified active sync and return its durable status."""
+    manager: DailySyncScheduler = request.app.state.scheduler
+    if not await manager.cancel(job_id):
+        raise HTTPException(404, "No matching active sync on this worker")
+    return await get_crawl_job(job_id, request)

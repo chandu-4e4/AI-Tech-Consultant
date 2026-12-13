@@ -23,7 +23,7 @@ This specification is the **single source of truth** for building the **AI Tech 
 4. **No Unapproved Stack Changes:** Any deviation from locked technologies, schemas, or API routes requires updating this `spec.md` first.
 5. **Phased Delivery:** Implementation must proceed phase by phase, verifying each phase's tests before moving to the next.
 6. **Tooling, Authorship & Submission Compliance:**
-   - **Single AI Coding Tool:** Development **must** use one AI coding tool only (Antigravity) with complete end-to-end chat conversation logs preserved for review.
+   - **Approved tool transition:** Business Labs approved moving from Antigravity to Codex due to quota limits. Continue in Codex and preserve prior commits and end-to-end conversations from both tools.
    - **Commit Cadence:** Git commits **must** be meaningful and spread across the 4-day build window.
    - **Live Review & Hidden Test Readiness:** Every module must be cleanly structured so the author can explain it line by line and make a live change during the 30-minute review, and handle 10–30 unseen hidden test questions, emails, and transcripts safely.
 
@@ -252,6 +252,16 @@ AI Tech Consultant/
 ---
 
 ## 5. Task 1 Specification — The Knowledge Brain (Python)
+
+### Phase 2 validation amendment
+
+Prioritize article paths in structured help centers and preserve linked hierarchy. Ignore promotional images. Recheck HTML and screenshot hashes even when lastmod is stable. Reuse unchanged captions. Enforce bounded overlapping chunks, bounded HTTP retries and explicit resume for failed pages. Respect robots.txt on every fetch and fail closed on uncertain permissions.
+Require relevant cited evidence. Render only a safe Markdown subset. Mark mock UI, API and telemetry explicitly and count no mock API spend. Separate legacy unverified telemetry from new live usage. Score answers, citation precision, recall and escalation independently per isolated evaluation. Keep mock fixtures separate from live benchmarks.
+Expose DELETE /api/v1/documents/{article_id} for soft removal of custom documents and purge their retrieval entries atomically.
+
+#### Incremental sync lifecycle
+
+Admin, REST and daily triggers share one managed sync per knowledge database. The admin form returns immediately. REST returns the existing diff fields plus job status and supports polling via GET /api/v1/crawl/jobs/{job_id}. POST /api/v1/sync/{job_id}/cancel pauses the active job. Commit progress after discovery and each page. Defer removals until a successful scan. On shutdown or restart, mark interrupted syncs PAUSED without clearing knowledge. A new sync rechecks the sitemap.
 
 ### 5.1 Functional Requirements
 1. **Help Center Hierarchy & Configurable Business Soul:**
@@ -733,7 +743,7 @@ The assignment evaluates the system out of **100 points**; passing (`Fit`) requi
 - `README.md` (≤ 1 page): Summary and exact 1-command startup instructions.
 - `DESIGN.md` (3–5 pages): Problem in own words, features chosen & dropped with reasons, architecture diagram matching code, model routing choices, what breaks, what to build next.
 - `EVALS.md` (2–3 pages): ≥20 cases per task, ≥2 models compared per routing decision (20–30 evals), real numbers (accuracy %, ₹/USD cost, latency ms).
-- `AI_LOG.md` (≤ 1 page): 5 most useful prompts + 1 time an AI answer was rejected and why (plus complete end-to-end chat thread export from the single AI tool used).
+- `AI_LOG.md` (≤ 1 page): 5 most useful prompts + 1 time an AI answer was rejected and why (plus complete end-to-end chat thread export from both approved tools).
 - **Demo Video (≤ 10 min):** First 30 seconds showing face, then all 3 tasks working together, plus at least 1 real failure case shown honestly.
 
 ---

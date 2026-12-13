@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, HTTPException
 
 from app.db.database import open_db
 from app.models.schemas import (
@@ -47,11 +47,25 @@ async def ingest_custom_document(
     rag_service = request.app.state.rag_service
     conn = await open_db(settings.db_path)
     try:
-        summary = await rag_service.ingest_custom_document(conn, payload)
+        try:
+            summary = await rag_service.ingest_custom_document(conn, payload)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
         return ApiResponse[ArticleSummary](
             success=True,
             message="Custom document indexed.",
             data=summary,
         )
+    finally:
+        await conn.close()
+
+@router.delete("/documents/{article_id}")
+async def deactivate_document(article_id: str, request: Request) -> ApiResponse[None]:
+    """Deactivate only an active custom document by exact article ID."""
+    conn = await open_db(request.app.state.settings.db_path)
+    try:
+        if not await request.app.state.rag_service.deactivate_document(conn, article_id):
+            raise HTTPException(404, "Active custom document not found")
+        return ApiResponse[None](message="Custom document deactivated.")
     finally:
         await conn.close()

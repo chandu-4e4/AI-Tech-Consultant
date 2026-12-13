@@ -25,7 +25,7 @@
       <span class="muted" style="margin-left:8px;">{{ answer_data.model_used }} ({{ answer_data.prompt_version }})</span>
     </div>
   </div>
-  <p style="white-space:pre-wrap; margin-top:12px;">{{ answer_data.answer }}</p>
+  {{ answer_data.answer | safe_markdown }}
 
   {% if answer_data.escalation_task_id %}
     <div class="alert alert-ok">
@@ -39,14 +39,14 @@
     {% for cit in answer_data.citations %}
       <details>
         <summary>{{ cit.title }} — <span class="muted">{{ cit.category }} &gt; {{ cit.folder }} ({{ cit.source_kind }})</span></summary>
-        {% if cit.url %}
+        {% if cit.url and cit.url.startswith(("https://", "http://")) %}
           <p class="muted" style="margin:6px 0;">URL: <a href="{{ cit.url }}" target="_blank" rel="noopener">{{ cit.url }}</a></p>
         {% endif %}
         <p style="margin:6px 0;">{{ cit.snippet }}</p>
         {% for cap in cit.image_captions %}
           <p class="muted"><strong>Screenshot note:</strong> {{ cap }}</p>
         {% endfor %}
-        {% for img in cit.image_urls %}
+        {% for img in cit.image_urls if img.startswith(("https://", "http://")) %}
           <img class="thumb" src="{{ img }}" alt="Article screenshot" />
         {% endfor %}
       </details>

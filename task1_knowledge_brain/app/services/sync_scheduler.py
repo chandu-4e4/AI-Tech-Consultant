@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import sqlite3
+import hashlib
 import uuid
 import aiosqlite
 import httpx
@@ -31,30 +35,30 @@ class SyncService:
     ) -> None:
         self._settings = settings
         self._vector_store = vector_store
+        self._vision = vision_service
         self._crawler = CrawlerService(settings, vector_store, vision_service=vision_service)
+
+    async def reserve(self, conn: aiosqlite.Connection, target: str) -> str:
+        job_id = str(uuid.uuid4())
+        await conn.execute(
+            "INSERT INTO crawl_jobs(id,sitemap_url,job_type,status,started_at) "
+            "VALUES (?,?,'DAILY_SYNC','RUNNING',?)", (job_id, target, utc_now_iso())
+        )
+        await conn.commit()
+        return job_id
 
     async def run_incremental_sync(
         self,
         conn: aiosqlite.Connection,
         sitemap_url: str | None = None,
         http_client: httpx.AsyncClient | None = None,
+        *,
+        reserved_id: str | None = None,
     ) -> SyncDiffSummary:
-        """Fetch sitemap, detect ADDED/UPDATED/UNCHANGED/REMOVED, and apply atomic updates."""
+        """Commit every page together with its checkpoint."""
         target_sitemap = validate_http_url(sitemap_url or self._settings.kb_sitemap_url)
-        job_id = str(uuid.uuid4())
-        now = utc_now_iso()
-        fetcher = PoliteHttpFetcher(self._settings, client=http_client)
-
-        await conn.execute(
-            """
-            INSERT INTO crawl_jobs (
-                id, sitemap_url, job_type, status, total_urls,
-                processed_urls, added_count, updated_count, removed_count, started_at
-            ) VALUES (?, ?, 'DAILY_SYNC', 'RUNNING', 0, 0, 0, 0, 0, ?)
-            """,
-            (job_id, target_sitemap, now),
-        )
-        await conn.commit()
+        job_id = reserved_id or await self.reserve(conn, target_sitemap)
+        fetcher: PoliteHttpFetcher | None = None
 
         added = 0
         updated = 0
@@ -63,7 +67,12 @@ class SyncService:
         failed = 0
 
         try:
+            fetcher = PoliteHttpFetcher(self._settings, client=http_client)
             entries = await self._crawler.collect_sitemap_entries(fetcher, target_sitemap)
+            if not entries:
+                raise ValueError("Empty sitemap; refusing to purge knowledge")
+            await conn.execute("UPDATE crawl_jobs SET total_urls=? WHERE id=?", (len(entries), job_id))
+            await conn.commit()
             sitemap_map = {e.url: e for e in entries}
 
             cur = await conn.execute(
@@ -76,36 +85,35 @@ class SyncService:
             existing_rows = await cur.fetchall()
             existing_by_url = {str(r["url"]): r for r in existing_rows}
 
-            # 1. Process REMOVED articles first (active in DB, absent from sitemap)
-            for url, row in existing_by_url.items():
-                if row["status"] == "ACTIVE" and url not in sitemap_map:
-                    article_id = str(row["id"])
-                    await conn.execute(
-                        """
-                        UPDATE articles
-                        SET status = 'REMOVED', removed_at = ?, updated_at = ?
-                        WHERE id = ?
-                        """,
-                        (utc_now_iso(), utc_now_iso(), article_id),
-                    )
-                    await self._vector_store.purge_article_chunks(conn, article_id)
-                    removed += 1
-
-            # 2. Process ADDED / UPDATED / UNCHANGED
             for url, entry in sitemap_map.items():
                 matched_row = existing_by_url.get(url)
-                if matched_row is not None and matched_row["status"] == "ACTIVE":
-                    stored_lastmod = matched_row["sitemap_lastmod"]
-                    if entry.lastmod and stored_lastmod and entry.lastmod == stored_lastmod:
-                        unchanged += 1
-                        continue
-
+                fetcher.image_cache.clear()
+                await conn.execute("SAVEPOINT sync_page")
                 try:
                     html = await fetcher.fetch_text(url)
                     parsed = parse_article_html(html, url)
+                    if self._vision:
+                        parsed = await fetcher.allowed_images(parsed)
 
                     if matched_row is not None and matched_row["status"] == "ACTIVE":
-                        if str(matched_row["content_hash"]) == parsed.content_hash:
+                        old = await conn.execute(
+                            "SELECT image_url, image_hash, alt_text, prompt_version FROM article_images "
+                            "WHERE article_id=? AND status='ACTIVE'", (matched_row["id"],)
+                        )
+                        previous = {r[0]: (r[1], r[2], r[3].split(":")[0]) for r in await old.fetchall()}
+                        mode = "mock" if self._settings.offline_mock_mode else "live"
+                        if not self._vision:
+                            mode = "uncaptioned"
+                        current = {}
+                        for src, alt in parsed.image_items:
+                            if self._vision:
+                                data = await fetcher.fetch_bytes(src)
+                                fetcher.image_cache[src] = data
+                                digest = hashlib.sha256(data[0]).hexdigest()
+                            else:
+                                digest = hashlib.sha256(src.encode()).hexdigest()
+                            current[src] = (digest, alt, mode)
+                        if previous == current and str(matched_row["content_hash"]) == parsed.content_hash:
                             # Update lastmod timestamp if sitemap added one without body changes
                             if entry.lastmod and entry.lastmod != matched_row["sitemap_lastmod"]:
                                 await conn.execute(
@@ -113,23 +121,58 @@ class SyncService:
                                     (entry.lastmod, utc_now_iso(), str(matched_row["id"])),
                                 )
                             unchanged += 1
-                            continue
-
-                    _, was_added = await self._crawler.upsert_parsed_article(
-                        conn, parsed, entry.lastmod, fetcher=fetcher
-                    )
-                    if was_added or (matched_row is not None and matched_row["status"] == "REMOVED"):
-                        added += 1
+                            needs_update = False
+                        else:
+                            needs_update = True
                     else:
-                        updated += 1
-                except Exception:
+                        needs_update = True
+
+                    if needs_update:
+                        _, was_added = await self._crawler.upsert_parsed_article(
+                            conn, parsed, entry.lastmod, fetcher=fetcher
+                        )
+                        if was_added or (matched_row is not None and matched_row["status"] == "REMOVED"):
+                            added += 1
+                        else:
+                            updated += 1
+                except Exception as exc:
+                    await conn.execute("ROLLBACK TO sync_page")
+                    await conn.execute(
+                        "INSERT INTO crawl_pages(job_id,url,status,retry_count,last_error,updated_at) "
+                        "VALUES (?,?,'FAILED',1,?,?)", (job_id, url, str(exc)[:500], utc_now_iso())
+                    )
                     failed += 1
+                await conn.execute(
+                    "UPDATE crawl_jobs SET processed_urls=?, added_count=?, updated_count=?, "
+                    "skipped_images=? WHERE id=?",
+                    (added + updated + unchanged, added, updated, fetcher.skipped_images, job_id),
+                )
+                # The outermost SQLite savepoint commits both data and counters.
+                await conn.execute("RELEASE sync_page")
+
+            # Never remove old knowledge on an interrupted or incomplete scan.
+            await conn.execute("BEGIN IMMEDIATE")
+            if not failed:
+                for url, row in existing_by_url.items():
+                    if row["status"] == "ACTIVE" and url not in sitemap_map:
+                        article_id = str(row["id"])
+                        await conn.execute(
+                            """
+                            UPDATE articles
+                            SET status = 'REMOVED', removed_at = ?, updated_at = ?
+                            WHERE id = ?
+                            """,
+                            (utc_now_iso(), utc_now_iso(), article_id),
+                        )
+                        await conn.execute("UPDATE article_images SET status='REMOVED' WHERE article_id=?", (article_id,))
+                        await self._vector_store.purge_article_chunks(conn, article_id)
+                        removed += 1
 
             await conn.execute(
                 """
                 UPDATE crawl_jobs
-                SET status = 'COMPLETED',
-                    total_urls = ?,
+                SET status = ?, error_message = ?,
+                    skipped_images = ?, total_urls = ?,
                     processed_urls = ?,
                     added_count = ?,
                     updated_count = ?,
@@ -137,11 +180,13 @@ class SyncService:
                     finished_at = ?
                 WHERE id = ?
                 """,
-                (len(entries), added + updated + unchanged, added, updated, removed, utc_now_iso(), job_id),
+                ("FAILED" if failed else "COMPLETED", f"{failed} failed pages" if failed else None,
+                 fetcher.skipped_images, len(entries), added + updated + unchanged, added, updated, removed, utc_now_iso(), job_id),
             )
             await conn.commit()
 
             return SyncDiffSummary(
+                status="FAILED" if failed else "COMPLETED",
                 job_id=job_id,
                 sitemap_url=target_sitemap,
                 added=added,
@@ -149,8 +194,14 @@ class SyncService:
                 unchanged=unchanged,
                 removed=removed,
                 failed=failed,
+                skipped_images=fetcher.skipped_images,
             )
+        except asyncio.CancelledError:
+            await conn.rollback()
+            await pause_sync(conn, job_id, "Cancelled or interrupted during shutdown")
+            raise
         except Exception as exc:
+            await conn.rollback()
             await conn.execute(
                 """
                 UPDATE crawl_jobs
@@ -162,7 +213,17 @@ class SyncService:
             await conn.commit()
             raise
         finally:
-            await fetcher.close()
+            if fetcher is not None:
+                await fetcher.close()
+
+
+async def pause_sync(conn: aiosqlite.Connection, job_id: str | None, reason: str) -> None:
+    await conn.execute(
+        "UPDATE crawl_jobs SET status='PAUSED', finished_at=?, error_message=? "
+        "WHERE job_type='DAILY_SYNC' AND status='RUNNING' AND (? IS NULL OR id=?)",
+        (utc_now_iso(), reason, job_id, job_id),
+    )
+    await conn.commit()
 
 
 class DailySyncScheduler:
@@ -178,14 +239,109 @@ class DailySyncScheduler:
         self._sync_service = SyncService(settings, vector_store, vision_service=vision_service)
         self._scheduler = AsyncIOScheduler()
 
-    async def _scheduled_job(self) -> None:
-        conn = await open_db(self._settings.db_path)
-        try:
-            await self._sync_service.run_incremental_sync(conn)
-        finally:
-            await conn.close()
+        self._gate = asyncio.Lock()
+        self._worker: asyncio.Task[SyncDiffSummary] | None = None
+        self._supervisor: asyncio.Task[None] | None = None
+        self._job_id: str | None = None
+        self._closing = False
 
-    def start(self) -> None:
+    def _claim(self) -> sqlite3.Connection | None:
+        """A crash releases this OS-backed lock without locking the knowledge DB."""
+        guard = sqlite3.connect(str(self._settings.db_path) + ".sync.db", timeout=0)
+        try:
+            guard.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as exc:
+            guard.close()
+            if exc.sqlite_errorcode == sqlite3.SQLITE_BUSY:
+                return None
+            raise
+        return guard
+
+    async def trigger(self, sitemap_url: str | None = None) -> str:
+        target = validate_http_url(sitemap_url or self._settings.kb_sitemap_url)
+        async with self._gate:
+            if self._closing:
+                raise RuntimeError("Shutting down")
+            if self._supervisor and not self._supervisor.done() and self._job_id:
+                return self._job_id
+            guard = self._claim()
+            if guard is None:
+                db = await open_db(self._settings.db_path)
+                try:
+                    cur = await db.execute(
+                        "SELECT id FROM crawl_jobs WHERE job_type='DAILY_SYNC' AND status='RUNNING'"
+                    )
+                    row = await cur.fetchone()
+                    if row:
+                        return str(row[0])
+                    raise ValueError("Sync worker is starting or stopping. Refresh status.")
+                finally:
+                    await db.close()
+            conn: aiosqlite.Connection | None = None
+            try:
+                conn = await open_db(self._settings.db_path)
+                await pause_sync(conn, None, "Previous worker interrupted")
+                job_id = await self._sync_service.reserve(conn, target)
+                self._job_id = job_id
+                self._worker = asyncio.create_task(
+                    self._sync_service.run_incremental_sync(conn, target, reserved_id=job_id)
+                )
+                self._supervisor = asyncio.create_task(self._watch(self._worker, conn, guard, job_id))
+                return job_id
+            except BaseException:
+                guard.close()
+                if conn is not None:
+                    await conn.close()
+                raise
+
+    async def _watch(
+        self, worker: asyncio.Task[SyncDiffSummary], conn: aiosqlite.Connection,
+        guard: sqlite3.Connection, job_id: str,
+    ) -> None:
+        try:
+            await worker
+        except asyncio.CancelledError:
+            # Includes cancellation before the worker's first instruction.
+            await conn.rollback()
+            await pause_sync(conn, job_id, "Cancelled before completion")
+        except Exception as exc:
+            logging.getLogger(__name__).exception("Sync %s failed", job_id)
+            await conn.rollback()
+            await conn.execute(
+                "UPDATE crawl_jobs SET status='FAILED', finished_at=?, error_message=? "
+                "WHERE id=? AND status='RUNNING'", (utc_now_iso(), str(exc)[:500], job_id)
+            )
+            await conn.commit()
+        finally:
+            try:
+                await conn.close()
+            finally:
+                guard.close()
+
+    async def cancel(self, job_id: str) -> bool:
+        async with self._gate:
+            if job_id != self._job_id or not self._worker or self._worker.done():
+                return False
+            self._worker.cancel()
+            if self._supervisor:
+                await asyncio.shield(self._supervisor)
+            return True
+
+    async def _scheduled_job(self) -> None:
+        await self.trigger()
+
+    async def start(self) -> None:
+        self._closing = False
+        guard = self._claim()
+        if guard is not None:
+            try:
+                conn = await open_db(self._settings.db_path)
+                try:
+                    await pause_sync(conn, None, "Interrupted before restart. Run a new sync to recheck.")
+                finally:
+                    await conn.close()
+            finally:
+                guard.close()
         if not self._settings.daily_sync_enabled:
             return
         if not self._scheduler.running:
@@ -198,6 +354,12 @@ class DailySyncScheduler:
             )
             self._scheduler.start()
 
-    def shutdown(self) -> None:
+    async def shutdown(self) -> None:
+        self._closing = True
         if self._scheduler.running:
             self._scheduler.shutdown(wait=False)
+        async with self._gate:
+            if self._worker and not self._worker.done():
+                self._worker.cancel()
+            if self._supervisor:
+                await asyncio.shield(self._supervisor)

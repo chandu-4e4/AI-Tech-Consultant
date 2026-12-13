@@ -5,19 +5,22 @@
   <div class="stat"><div class="stat-label">Removed Articles</div><div class="stat-val">{{ stats.removed_articles }}</div></div>
   <div class="stat"><div class="stat-label">Search Chunks</div><div class="stat-val">{{ stats.active_chunks }}</div></div>
   <div class="stat"><div class="stat-label">Captioned Images</div><div class="stat-val">{{ stats.active_images }}</div></div>
-  <div class="stat"><div class="stat-label">Total LLM Cost</div><div class="stat-val">₹{{ "%.2f"|format(metrics.total_cost_inr) }}</div></div>
+  <div class="stat"><div class="stat-label">Estimated live API cost</div><div class="stat-val">₹{{ "%.2f"|format(metrics.total_cost_inr) }}</div></div>
 </div>
 
-<div class="card">
+<div class="card" id="sync">
   <h2 style="margin-top:0;">Crawl &amp; Daily Sync Controls</h2>
   <form method="post" action="/admin/sync" style="display:inline-block; margin-right:10px;">
-    <button type="submit">Run Incremental Sitemap Sync</button>
+    <button type="submit" {% if sync_active %}disabled{% endif %}>Run Incremental Sitemap Sync</button>
   </form>
   <form method="post" action="/admin/crawl" style="display:inline-block;">
     <button type="submit" class="secondary">Run Polite Sample Crawl (10 pages)</button>
   </form>
   <p class="muted" style="margin-top:10px;">Default sitemap: <code>{{ default_sitemap }}</code></p>
 
+  {% if sync_active %}
+    <p role="status">Sync in progress. This page refreshes every 5 seconds. You can leave and return later.</p>
+  {% endif %}
   {% if jobs %}
     <table>
       <thead>
@@ -26,10 +29,29 @@
       <tbody>
         {% for j in jobs %}
           <tr>
-            <td><code>{{ j.id[:8] }}</code></td>
+            <td><a href="/api/v1/crawl/jobs/{{ j.id }}"><code>{{ j.id[:8] }}</code></a>
+              {% if j.job_type == 'DAILY_SYNC' and j.status == 'RUNNING' %}
+                <form method="post" action="/admin/sync/{{ j.id }}/cancel">
+                  <button type="submit">Cancel sync</button>
+                </form>
+              {% endif %}
+            </td>
             <td>{{ j.job_type }}</td>
             <td><span class="badge {{ 'badge-ok' if j.status == 'COMPLETED' else 'badge-warn' }}">{{ j.status }}</span></td>
-            <td>{{ j.processed_urls }} / {{ j.total_urls }}</td>
+            <td>
+              {% if j.status == 'RUNNING' and not j.total_urls %}
+                Reading sitemap&hellip;
+              {% else %}
+                {% set failed = j.failed_count | default(0, true) %}
+                {{ j.processed_urls }} / {{ j.total_urls }} processed &middot; {{ failed }} failed
+                {% if j.total_urls > 0 %}
+                  {# Both workers count only successes in processed_urls. #}
+                  <progress aria-label="Pages attempted" max="{{ j.total_urls }}"
+                    value="{{ [j.processed_urls + failed, j.total_urls] | min }}"></progress>
+                {% endif %}
+              {% endif %}
+              {% if j.error_message %}<div>{{ j.error_message }}</div>{% endif %}
+            </td>
             <td>+{{ j.added_count }} / ~{{ j.updated_count }} / -{{ j.removed_count }}</td>
           </tr>
         {% endfor %}

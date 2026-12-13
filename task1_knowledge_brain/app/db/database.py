@@ -170,6 +170,12 @@ async def init_db(db_path: Path) -> None:
     conn = await open_db(db_path)
     try:
         await conn.executescript(SCHEMA_SQL)
+        columns = await conn.execute("PRAGMA table_info(llm_telemetry)")
+        if "execution_mode" not in {row[1] for row in await columns.fetchall()}:
+            await conn.execute("ALTER TABLE llm_telemetry ADD COLUMN execution_mode TEXT DEFAULT 'UNVERIFIED'")
+        jobs = await conn.execute("PRAGMA table_info(crawl_jobs)")
+        if "skipped_images" not in {row[1] for row in await jobs.fetchall()}:
+            await conn.execute("ALTER TABLE crawl_jobs ADD COLUMN skipped_images INTEGER NOT NULL DEFAULT 0")
         now = utc_now_iso()
         for key, value in DEFAULT_BRAIN_CONFIG.items():
             await conn.execute(
