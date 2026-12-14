@@ -216,7 +216,7 @@ AI Tech Consultant/
 │   │   └── runEvals.ts
 │   └── tests/
 │
-└── task3_meeting_sow/
+└── task3_meeting_to_sow/
     ├── pyproject.toml
     ├── requirements.txt
     ├── data/
@@ -602,13 +602,13 @@ Only POST /api/v1/emails/{id}/process and POST /api/v1/emails/process-pending in
      (`FAILED` allowed from `PROCESSING` on unrecoverable error).
    - Nothing may enter `APPROVED` / client-exportable state until a human clicks **Approve** in the UI (or calls the approve endpoint). Exporting before `APPROVED` **must** return HTTP `403` (`APPROVAL_REQUIRED`). Human feedback/corrections are stored in `sow_learnings` (`is_active`, undoable) and generate a new `sow_version` (`version_number + 1`) incorporating the active feedback.
 3. **Role-Played Meeting Transcript Dataset (External Recording Dependency):**
-   - Store **at least 3 recorded, transcribed client meetings** in `task3_meeting_sow/data/transcripts/` (along with metadata: participants, recording reference/duration):
+   - Store **at least 3 recorded, transcribed client meetings** in `task3_meeting_to_sow/data/transcripts/` (along with metadata: participants, recording reference/duration):
      - `meeting_01_initial_directory_build.txt` (initial discovery call)
      - `meeting_02_followup_scope_change.txt` (follow-up meeting modifying and adding out-of-scope requests to Meeting 01)
      - `meeting_03_saas_migration_consulting.txt` (distinct client scenario)
    - **Human Dependency Note:** While development/tests can run against fixture transcripts, the final submission **requires** the student to genuinely role-play, record (audio/video), and transcribe at least 3 meetings with a friend (including 1 follow-up changing the first).
 
-### 7.2 Task 3 Database Schemas (`task3_meeting_sow/data/sow.db`)
+### 7.2 Task 3 Database Schemas (`task3_meeting_to_sow/data/sow.db`)
 
 - **`projects`**
   - `id` (TEXT PK, e.g. `PRJ-2026-001`)
@@ -761,7 +761,7 @@ The assignment evaluates the system out of **100 points**; passing (`Fit`) requi
 Implementation **must** follow these sequential phases. After each phase, verify all tests for that phase before proceeding.
 
 1. **Phase 1 — Foundation, Environment & Task 1 Core Crawler + Storage:**
-   - Initialize `task1_knowledge_brain/`, `task2_inbox_agent/`, `task3_meeting_sow/` skeletons, `.env.example`, and root `run.py` health monitor.
+   - Initialize `task1_knowledge_brain/`, `task2_inbox_agent/`, `task3_meeting_to_sow/` skeletons, `.env.example`, and root `run.py` health monitor.
    - Implement Task 1 SQLite + float32 NumPy vector + FTS5 store, `brain_config`, polite resumable sitemap crawler, and daily sync diff logic (`ADDED`/`UPDATED`/`REMOVED`).
    - Verify with unit tests on mock sitemap/HTML + partial crawl resume test.
 2. **Phase 2 — Task 1 Multimodal Vision, Hybrid RAG, API & Escalation UI:**
