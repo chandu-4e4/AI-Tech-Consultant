@@ -1,4 +1,5 @@
 import { composition, type Composition } from "@/schemas/draft";
+import { grade, extraction, type Extraction } from "@/schemas/review";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import type { Settings } from "./config";
@@ -40,6 +41,18 @@ export class ClaudeRouter {
     }));
   }
 
+  async grade(context: Record<string, unknown>) {
+    const schema = z.strictObject({name:z.literal("grade_draft"),input:grade});
+    return (await this.run("judge",context,schema,()=>{ throw new Review("NO_OFFLINE_SCORE"); })).input;
+  }
+
+  async learn(context: Record<string, unknown>, mock: Extraction) {
+    const schema = z.strictObject({ name: z.literal("propose_learning"), input: extraction });
+    return (await this.run("extract_learning", context, schema, () => ({
+      name: "propose_learning", input: mock,
+    }))).input;
+  }
+
   async draft(context: Record<string, unknown>, mock: Composition) {
     const schema = z.strictObject({ name: z.literal("compose_reply"), input: composition });
     return (await this.run("draft_reply", context, schema, () => ({
@@ -65,7 +78,9 @@ export class ClaudeRouter {
       }
       if (!this.config.ANTHROPIC_API_KEY) throw new Review("MISSING_CREDENTIALS");
       const client = new Anthropic({ apiKey: this.config.ANTHROPIC_API_KEY, maxRetries: 0, timeout: 15000 });
-      const tools = id === "draft_reply"
+      const tools = id === "judge" ? [tool("grade_draft", grade, "Rate an unsent draft against its evidence.")]
+        : id === "extract_learning" ? [tool("propose_learning", extraction, "Suggest one pending review preference.")]
+        : id === "draft_reply"
         ? [tool("compose_reply", composition, "Compose a private, unsent reply for review.")]
         : id === "triage"
         ? [tool("classify_email", classification, "Record an internal classification only.")]

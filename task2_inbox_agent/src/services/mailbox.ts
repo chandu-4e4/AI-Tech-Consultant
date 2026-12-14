@@ -1,7 +1,8 @@
+import { extractionFor, reviewFor } from "./review";
 import { activeDraft } from "./draftService";
 import { and, desc, eq, notInArray, count, sql } from "drizzle-orm";
 import { inbox } from "@/db";
-import { emails, emailTriage } from "@/db/schema";
+import { deliveries, emails, emailTriage } from "@/db/schema";
 import { queue } from "@/schemas/inbox";
 import type { ListQuery } from "@/schemas/ingestion";
 
@@ -25,7 +26,8 @@ export function emailById(id: string) {
     sentiment: emails.sentiment, triage: emailTriage.result, kb_gap_flagged: emails.kbGapFlagged,
     injection_risk: emails.injectionRisk }).from(emails)
     .leftJoin(emailTriage, eq(emailTriage.emailId, emails.id)).where(eq(emails.id, id)).get();
-  return row && { ...row, draft: activeDraft(id) };
+  const review = reviewFor(id);
+  return row && { ...row, deliveries:inbox().select().from(deliveries).where(eq(deliveries.emailId,id)).all(), draft:activeDraft(id), review, extraction:review ? extractionFor(review) : null };
 }
 
 export function mailbox({ view, status, category, urgency, q, page, limit }: ListQuery) {
@@ -41,7 +43,12 @@ export function mailbox({ view, status, category, urgency, q, page, limit }: Lis
   const total = db.select({ n: count() }).from(emails).where(where).get()?.n ?? 0;
   const pages = Math.max(1, Math.ceil(total / limit));
   const current = Math.min(page, pages);
-  const rows = db.select({ ...summary, preview: sql<string>`substr(${emails.body}, 1, 160)` })
+  // Qualify the outer ID explicitly. In a single-table projection Drizzle otherwise
+  // renders an unqualified "id" that SQLite resolves against draft_feedback.
+  const rows = db.select({ ...summary,
+    review_action: sql<string|null>`(select f.action from draft_feedback f where f.email_id = "emails"."id"
+      order by f.created_at desc limit 1)`,
+    preview: sql<string>`substr(${emails.body}, 1, 160)` })
     .from(emails).where(where).orderBy(desc(emails.receivedAt), desc(emails.id))
     .limit(limit).offset((current - 1) * limit).all();
   return { totals, rows, total, pages, page: current, limit };

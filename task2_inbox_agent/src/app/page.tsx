@@ -1,6 +1,10 @@
 import Link from "next/link";
 import { BrainCircuit, CalendarClock, CheckCircle2, FilePenLine, Inbox, MailOpen,
   ShieldCheck, UserRoundCheck } from "lucide-react";
+import { active } from "@/services/autonomy";
+import { inbox } from "@/db";
+import { categoryAutonomy } from "@/db/schema";
+import { settings } from "@/lib/config";
 import { queue, type Queue } from "@/schemas/inbox";
 import { healthReport } from "@/services/health";
 import { mailbox } from "@/services/mailbox";
@@ -48,6 +52,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
             <Icon size={18}/>{name}<span>{data.totals[key]}</span>
           </a>;
         })}
+        <a href="/learnings"><ShieldCheck size={18}/>Learning &amp; quality</a>
       </nav>
       <footer>
         <div className="eyebrow">Connection</div>
@@ -62,7 +67,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Par
         <h1>{label}</h1>
         <div className="flex items-center gap-3 flex-wrap">
           {report.data.offline_mock_mode && <b className="mock">OFFLINE MOCK MODE</b>}
-          <span className="pill"><ShieldCheck size={16}/>Auto-send off</span>
+          <span className="pill"><ShieldCheck size={16}/>{inbox().select().from(categoryAutonomy).all().some(s=>active(s,settings()))?"Auto-send active":"Auto-send off"}</span>
           {!selected.data && <ProcessButton offline={report.data.offline_mock_mode}/>}
           <AddEmail/>
         </div>

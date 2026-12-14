@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { parse } from "csv-parse/sync";
 import { z } from "zod";
 import type { InboxDb } from "@/db";
+import { eq,desc } from "drizzle-orm";
+import { reset } from "./autonomy";
 import { emails } from "@/db/schema";
 import { columns, incoming, maxBytes, maxRows, recordList, type Incoming, type ImportResult } from "@/schemas/ingestion";
 
@@ -79,7 +81,18 @@ export function ingest(db: InboxDb, items: unknown[]): ImportResult {
         subject: item.subject, body: item.body, receivedAt: item.received_at, status: "RECEIVED",
       }).onConflictDoNothing({ target: emails.id }).run();
       if (items.length === 1) result.id = id;
-      if (inserted.changes) result.imported++;
+      if (inserted.changes) {
+        result.imported++;
+        if (/^\s*re:|\b(reopen|unresolved|still not|dissatisfied|didn't work)\b/i.test(item.subject+" "+item.body)) {
+          const topic=(s:string)=>s.replace(/^(\s*re:\s*)+/i,"").trim().toLowerCase();
+          const prior=tx.select().from(emails).where(eq(emails.senderEmail,item.sender_email))
+            .orderBy(desc(emails.receivedAt)).all().find(r=>r.status.includes("SENT") && r.receivedAt<item.received_at && topic(r.subject)===topic(item.subject));
+          if(prior?.category){
+            tx.update(emails).set({threadId:prior.threadId}).where(eq(emails.id,id)).run();
+            reset(tx,prior.category,"Thread reopened / "+id);
+          }
+        }
+      }
       else {
         result.duplicates++;
         result.issues.push({ row, message: "Already in mailbox" });

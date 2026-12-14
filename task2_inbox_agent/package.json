@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
+    "eval": "tsx evals/run.ts",
     "test:integration": "node tests/triage.integration.mts",
     "db:generate": "drizzle-kit generate"
   },
@@ -37,6 +38,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.5.1",
     "tailwindcss": "^4",
+    "tsx": "4.23.16",
     "typescript": "^5.9",
     "vitest": "^4"
   }

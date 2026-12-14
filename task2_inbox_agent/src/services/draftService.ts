@@ -1,13 +1,14 @@
+import { eligible } from "./learning";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, isNull, lte, or } from "drizzle-orm";
+import { and, desc, eq, isNull, lte, or } from "drizzle-orm";
 import { inbox, type InboxDb } from "@/db";
-import { drafts, emails, emailTriage, learningMemories } from "@/db/schema";
+import { drafts, emails, emailTriage } from "@/db/schema";
 import { ClaudeRouter, Review } from "@/lib/claudeRouter";
 import { settings, type Settings } from "@/lib/config";
 import type { DraftMeta } from "@/schemas/draft";
 import { classification } from "@/schemas/triage";
 import { InputError } from "./ingestion";
-import { redact, unsafeContent } from "./offlineTriage";
+import { appreciation, redact, unsafeContent } from "./offlineTriage";
 import { knowledgeRequests, riskReasons } from "./requirements";
 import { verifyEvidence } from "./draftEvidence";
 import { assemble, validReply, wording } from "./replyComposer";
@@ -67,7 +68,9 @@ export async function generateDraft(id: string, db = inbox(), config: Settings =
     if (mail.kbGapFlagged) warnings.add("KB_GAP");
     const mode = config.OFFLINE_MOCK_MODE ? "OFFLINE MOCK MODE" : "LIVE";
     if (mode !== triage.mode) warnings.add("MODE_MISMATCH");
-    const parts = knowledgeRequests(redact(raw));
+    const thanks=config.OFFLINE_MOCK_MODE && c.category==="other" && !warnings.size &&
+      !c.requires_kb_lookup && appreciation(raw);
+    const parts = thanks ? [] : knowledgeRequests(redact(raw));
     const requirements = [...new Set([...parts, ...(triage.coverage ?? []).map(item => item.requirement)])];
     const needsEvidence = c.requires_kb_lookup || c.category === "how_to" || !!triage.coverage || !!triage.knowledge;
     const blocked = warnings.has("SENSITIVE_REQUEST") || warnings.has("FINANCIAL_RISK") || warnings.has("MODE_MISMATCH") ||
@@ -77,19 +80,19 @@ export async function generateDraft(id: string, db = inbox(), config: Settings =
       : { citations: [], unanswered: requirements };
     if (needsEvidence && verified.unanswered.length) warnings.add("KB_GAP");
     const approved = config.INBOX_APPROVED_MEMORY_IDS.split(",").map(v => v.trim()).filter(Boolean);
-    const active = approved.length ? db.select({
-      id: learningMemories.id, rule: learningMemories.ruleSummary,
-    }).from(learningMemories).where(and(eq(learningMemories.isActive, true),
-      eq(learningMemories.category, c.category), inArray(learningMemories.id, approved)))
-      .orderBy(desc(learningMemories.createdAt)).limit(5).all()
-      .filter(m => !unsafeContent(m.rule) && m.rule.length <= 500) : [];
+    const active = eligible(db, c, approved);
     // Offline mode understands only exact tone preferences, never arbitrary memory text.
     const memories = config.OFFLINE_MOCK_MODE
       ? active.filter(m => /^use (?:a )?(warm|formal|concise) tone\.?$/i.test(m.rule)).slice(0, 1)
       : active;
-    const tone = config.OFFLINE_MOCK_MODE ? memories[0]?.rule.toLowerCase().match(/warm|formal|concise/)?.[0] : null;
+    const tone = memories[0]?.rule.toLowerCase().match(/^use (?:a )?(warm|formal|concise) tone\.?$/)?.[1];
     const profile: Settings = tone === "warm" || tone === "formal" || tone === "concise" ? { ...config, INBOX_TONE: tone } : config;
     const menu = wording(c, verified.citations.map(s => s.snippet), warnings, profile);
+    if(thanks) {
+      const acknowledgment="We appreciate your kind feedback.";
+      menu.closings=[acknowledgment];
+      menu.mock.paragraphs=[acknowledgment];
+    }
     const voice = { company: config.INBOX_COMPANY, tone: profile.INBOX_TONE, signOff: config.INBOX_SIGN_OFF };
     const context = {
       email: redact(raw), classification: c, requirements, voice,
@@ -113,6 +116,7 @@ export async function generateDraft(id: string, db = inbox(), config: Settings =
       for (const trace of router.calls) trace.success = false;
     }
     const metadata: DraftMeta = {
+      signature: config.INBOX_SIGN_OFF + "\n" + config.INBOX_COMPANY,
       subject: "Re: " + redact(mail.subject).replace(/^(re:\s*)+/i, "").replace(/[\r\n]+/g, " "),
       mode: fallback ? "LOCAL FALLBACK" : mode,
       review_status: warnings.size ? "NEEDS_HUMAN_INPUT" : "DRAFT_READY",

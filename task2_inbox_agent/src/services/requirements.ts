@@ -27,7 +27,18 @@ export function knowledgeRequests(input: string) {
   // Background statements provide context, but do not consume a tool round.
   const questions = parts.filter(p => !/^(?:i am|i'm|we are|we're|i have|we have|our team is)\b/i.test(p) ||
     /\b(how|what|which|where|must|need|require|cannot|unable|please|mandatory)\b/i.test(p));
-  return questions.length ? questions : parts;
+  const distinct:string[]=[];
+  for(const part of questions.length ? questions : parts) {
+    const previous=distinct.at(-1);
+    if(previous && /^how (?:to|can (?:i|we)|do (?:i|we)) (?:do|achieve|accomplish) (?:that|this|it)$/i.test(part)) continue;
+    // A restated action with the same object is one request. Never collapse
+    // qualifiers such as limits, negation, or a separate fields question.
+    const action=(s:string)=>s.toLowerCase().replace(/^(?:(?:i|we) (?:need|want|would like) to|how (?:can|do) (?:i|we)|how to)\s+/,"");
+    if(previous && action(previous)===action(part)){
+      if(/^how /i.test(part)) distinct[distinct.length-1]=part;
+    }else distinct.push(part);
+  }
+  return distinct;
 }
 
 export function digest(input: string) {
@@ -50,11 +61,11 @@ export function digest(input: string) {
 }
 
 export function riskReasons(raw: string, c: Triage) {
-  const duplicate = /\b(?:duplicate|double|twice|two|multiple)\b.{0,45}\b(?:bill\w*|charg\w*|payment\w*|debit\w*|transactions?)\b|\b(?:charged|billed|debited|paid|payment|charge)\b.{0,35}\b(?:twice|double|duplicate|two times)\b/is.test(raw);
-  const refund = c.category === "refund" || /\b(refunds?|money back|reimburse\w*|reverse (?:the |my )?charge)\b/i.test(raw);
+  const duplicate = /\b(?:duplicate|double|twice|two|multiple)\b.{0,45}\b(?:bill\w*|charg\w*|payment\w*|debit\w*|transactions?)\b|\b(?:charged|billed|debited|deducted|paid|payment|charge)\b.{0,35}\b(?:twice|double|duplicate|two times)\b/is.test(raw);
+  const refund = c.category === "refund" || /\b(refund(?:s|ed|ing)?|money+ back|reimburse\w*|reverse (?:the |my )?charge)\b/i.test(raw);
   const complaint = c.category === "complaint" || /\b(complain\w*|unacceptable|angry|furious|frustrated|terrible)\b/i.test(raw);
   const factors = [];
-  if (duplicate || refund || /\b(payment[s]?|billing|charged|credit card|debit|invoice|transaction[s]?)\b/i.test(raw)) factors.push("FINANCIAL_RISK");
+  if (duplicate || refund || /\b(payment[s]?|billing|charges?|charged|credit card|debit|invoice|transaction[s]?)\b/i.test(raw)) factors.push("FINANCIAL_RISK");
   if (duplicate) factors.push("DUPLICATE_CHARGE");
   if (refund) factors.push("REFUND_AUTHORIZATION");
   if (c.urgency === "CRITICAL" || (c.urgency === "HIGH" && (complaint || duplicate))) factors.push("URGENT_REVIEW");

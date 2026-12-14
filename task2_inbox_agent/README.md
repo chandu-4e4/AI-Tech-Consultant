@@ -22,7 +22,7 @@ Fill every field before uploading. Use this blank structure for JSON and the sam
 
 Use ISO 8601 timestamps with Z or an explicit offset, such as 2026-12-13T09:30:00+05:30. Maximum lengths are 120 characters for name, 254 for email address, 500 for subject and 50,000 for body. Do not include status or classification fields.
 
-The importer saves valid rows together and reports invalid or duplicate records by one-based record number excluding the CSV header. Files with invalid syntax are rejected. Reimporting the same normalized sender address, subject, body and UTC timestamp keeps the existing message. A different timestamp creates a new message. Each new message starts its own thread.
+The importer saves valid rows together and reports invalid or duplicate records by one-based record number excluding the CSV header. Files with invalid syntax are rejected. Reimporting the same normalized sender address, subject, body and UTC timestamp keeps the existing message. A different timestamp creates a new message. New messages start a thread unless a reply or reopening matches a prior delivered message from the same sender and normalized subject.
 
 ## HTTP API
 
@@ -67,7 +67,7 @@ Open a classified email and select **Generate Draft**. Confirm the mode first. I
 | GET /api/v1/emails/{id} | Includes the active draft or null. |
 | GET /api/v1/emails?view=drafts | Lists emails with unsent drafts, including items that also need review. |
 
-Responses use the existing success, message, data and error envelope. Unknown fields and query overrides on the draft route are rejected. POST rejects cross-origin submissions (403), malformed input (400), payloads over 256 bytes (413), unsupported content types (415), unknown email IDs (404) and duplicate, unsafe or ineligible requests (409). Only TRIAGED or NEEDS_HUMAN_INPUT emails with a valid classification and no prior draft can generate one. An interrupted claim expires after five minutes. No regeneration or send endpoint is provided here.
+Responses use the existing success, message, data and error envelope. Unknown fields and query overrides on the draft route are rejected. POST rejects cross-origin submissions (403), malformed input (400), payloads over 256 bytes (413), unsupported content types (415), unknown email IDs (404) and duplicate, unsafe or ineligible requests (409). Only TRIAGED or NEEDS_HUMAN_INPUT emails with a valid classification and no prior draft can generate one. An interrupted claim expires after five minutes. Generation alone never sends mail.
 
 ### Voice and model configuration
 
@@ -87,3 +87,82 @@ The draft_reply v1 prompt uses CLAUDE_BALANCED_MODEL provisionally. Keep OFFLINE
 For product claims Task 2 checks up to two requirement-level citations from triage against current Task 1 search results. Unknown, historical preview-only, changed or unsupported evidence cannot authorize instructions. Missing answers and risks stay visible in Needs review. Email status, draft and model telemetry are written atomically. The additive migration leaves existing draft metadata nullable.
 
 After building, npm.cmd run test:integration verifies both services with temporary databases. Running Generate Draft in the normal dashboard writes a persistent draft and can change that email's status.
+
+## Phase 3.5 — Human review, learning and measurement
+
+Open a persisted draft in the Inbox and review its evidence and safety flags. Select Accept unchanged, Edit draft, Write independently or Reject draft. An independent response starts with a blank body. Rejection requires a reason. A reviewer ID is a self-reported local identifier, not an authenticated identity. Use this app in a trusted environment only.
+
+Recording a decision is final for that draft. The immutable application record in draft_feedback stores the original, final (null for rejection), action, comments, warnings, reviewer, time, category, execution mode, model, prompt and applied memory IDs. Review never sets sent fields. Live corrections reset the category streak. The mailbox shows approved or rejected separately from the original email processing state. No delivery, simulated delivery, or graduation occurs.
+
+| HTTP API | Behaviour |
+| --- | --- |
+| POST /api/v1/emails/{id}/review | JSON with draft_id, reviewer, action (ACCEPT, EDIT, REWRITE, REJECT), optional comments. EDIT and REWRITE require subject and body. REJECT requires comments and forbids reply fields. ACCEPT uses the original by default and validates any submitted text. |
+| GET /api/v1/emails/{id}/review | Saved feedback. Email detail also includes review. |
+| GET /api/v1/learnings | Memories and decision history. Optional category parameter. |
+| POST /api/v1/learnings/{id}/approve or /reject | JSON with reviewer and current integer version. Pending candidates only. |
+| POST /api/v1/learnings/{id}/undo | Same payload. Toggle between APPROVED and INACTIVE. |
+| GET /api/v1/quality | Overall, category and draft execution mode summaries. Optional UTC ISO cutoff parameter. |
+
+The review transaction uses a unique draft ID and an immediate SQLite lock. Invalid data returns 400, missing records 404, duplicates and conflicts 409. Review creation returns 201. Extraction occurs after the review commits. A failure leaves feedback intact and returns its learning outcome. A committed decision cannot be resubmitted. A separate extraction attempt can be explicitly requested after failure.
+
+### Normalization and metrics
+
+Normalize CRLF and CR to LF. Remove spaces and tabs from line ends and trailing whitespace at the end. Remove the exact configured signature when separated by a blank line, using the signature snapshot for new drafts and current configuration for older drafts. Preserve case, punctuation, leading and internal whitespace and all other wording. Compare both subject and body, separated by LF. A normalized change cannot be accepted unchanged. A rewrite must change the body. Unchanged acceptance is the number of explicit ACCEPT decisions divided by all reviewed drafts, including rejections. Pending drafts do not enter the denominator. This is an approval metric only.
+
+Edit distance is the minimum insertions plus deletions on Unicode code points divided by the combined normalized lengths. A replacement costs two operations. Rejections have no distance and are excluded from mean distance. Empty groups return null rates. The quality endpoint compares reviews without and with applied memory IDs by default. Supplying cutoff compares review timestamps before and at/after that instant. These observational comparisons do not demonstrate causation or live model quality. Draft execution modes are broken out separately.
+
+### Controlled learning
+
+Visit /learnings. Extraction uses the balanced router with extract_learning v1 when configured. Offline mode or missing credentials select deterministic simulated extraction. Customer mail is excluded from extraction. Only bounded, validated feedback and draft data are used. The output vocabulary permits formal, warm or concise preferences, factual review flags, or no signal. Factual flags cannot become drafting instructions. Verified product passages still come solely through Task 1. New candidates start inactive. One approved style preference per category and context (urgent, concern or standard) is allowed. Undo deactivates it, and another version-checked undo restores it if compatible. Existing drafts keep their original applied IDs. Source comparison is available via the feedback link. No free-form corrected passages are stored as memory instructions.
+
+INBOX_APPROVED_MEMORY_IDS remains an explicit approval mechanism only for active LEGACY records. It cannot override pending, rejected or inactive managed decisions. Managed rules take precedence. Legacy guidance is limited to five matching entries of up to 500 characters each. Offline generation accepts only the first recognized tone preference. The dashboard shows self-reported moderation IDs and version history. No email transport is configured.
+
+### Review API details and recovery
+
+All endpoints below use the existing JSON envelope with success, message, data and error. POST requires same-origin application/json, no query parameters, at most 48,000 bytes and no unrecognized fields. Reviewer IDs are local aliases of 1–64 letters, digits, dots, underscores or hyphens. Subjects are one line up to 600 characters, bodies up to 8,000 characters, and comments up to 1,000. Cross-origin writes return 403 and oversized bodies return 413. Submitted delivery flags or state overrides are rejected.
+
+* POST /api/v1/emails/{id}/review returns data.feedback and data.learning. The immutable feedback includes original and final text, warnings, reviewer, draft mode, model, prompt, category, memory IDs and review time. GET on the same path returns the feedback directly. GET /api/v1/emails/{id} includes review alongside draft and triage.
+* POST /api/v1/feedback/{id}/retry takes the feedback ID and JSON {"attempt":1} with the current attempt number. It returns 200 with data.learning. Use Retry learning on /learnings after a failure or an interrupted two-minute lease. A completed, running or stale attempt returns 409. No automatic replay. The feedback and initial claim commit together. The candidate, telemetry and completion state commit together. Extraction can be retried independently of any grade.
+* GET /api/v1/learnings?category=quote filters by an optional category. Each entry includes version, state, source feedback ID, duplicate/conflict indicator and history. POST /api/v1/learnings/{id}/approve, POST /api/v1/learnings/{id}/reject and POST /api/v1/learnings/{id}/undo all require JSON such as {"reviewer":"lead","version":1}. The updated record is returned. Version checks and decision history share a transaction.
+* GET /api/v1/quality?cutoff=2026-01-01T00:00:00.000Z returns counts, acceptance_rate, mean_distance, judge_count, judge_score, latest_20, before and after, with category and execution-mode breakdowns. Rates range from 0 to 1. The date control at /learnings uses midnight UTC. Each latest_20 group uses its own 20 most recent reviews. No grade is represented as null.
+
+INBOX_REVIEW_JUDGE defaults to false. If explicitly enabled with true, a live key and live mode, only reviews of live drafts can request an additional paid balanced-model assessment of the original unsent draft. The judge/v1 prompt grades evidence-based accuracy and tone from 1 to 5 each. Their sum divided by 10 is averaged over graded reviews only. Missing, failed and offline scores remain ungraded. Either grade below 4 resets category eligibility without changing approval. Leave judging disabled and OFFLINE_MOCK_MODE=true for local verification. A learning retry in live mode may also incur charges.
+
+For reproducible checks, run npm.cmd test then npm.cmd run build and npm.cmd run test:integration. The three paired offline examples use a prescribed style target for a quote, a new project and a follow-up. The HTTP scenario uses two scripted reviews. The tests measure preference application, not genuine Claude quality.
+
+### Extraction status and one-time offline re-evaluation
+
+The email detail and review history render the saved extraction, including outcome, attempt, state and current candidate status. GET /api/v1/emails/{id} and GET /api/v1/emails/{id}/review return data.extraction. POST /api/v1/emails/{id}/review returns the same field with data.feedback and data.learning. A null extraction means no attempt was recorded, such as for an unchanged approval.
+
+Use **Re-evaluate feedback offline** on eligible historical reviews only. POST /api/v1/feedback/{feedbackId}/reevaluate accepts JSON such as {"attempt":1,"reviewer":"lead"}. The server requires an unversioned completed NO_SIGNAL extraction from an offline draft, safe saved feedback, no candidate, and the exact current attempt. This is an explicit one-time action. It uses offline-style-v2 even when live credentials exist. Each replacement archives the previous result, attempt, extractor if known, action, time and re-evaluation reviewer ID. Old attempts superseded before the migration cannot be reconstructed. The saved review is immutable. A stale request or a second re-evaluation returns 409. New candidates require approval. Failed or interrupted attempts use the separate retry action.
+
+An older classification is never changed by this migration. Verify quotation recognition on fresh messages or use the isolated integration test.
+
+## Delivery and eligibility (3.6–3.8)
+
+Run npm.cmd ci from Task 2 on a fresh checkout. Keep OFFLINE_MOCK_MODE=true on both services and INBOX_REAL_DELIVERY=false and INBOX_AUTONOMY=false. Startup applies additive migration 0007. Use the trusted local dashboard. Review a draft, open Delivery confirmation, enter an operator alias and confirm Simulate delivery. In Learning & quality expand Genuine unchanged deliveries by category for the counters, emergency controls and latest 100 decisions and attempts. A simulated attempt leaves the draft unsent. For any live attempt consult the delivery log over the review label. UNKNOWN is potentially delivered. Never retry it blindly.
+
+Only a LIVE original and LIVE human ACCEPT with zero normalized distance, followed by a distinct confirmed receipt, earn credit. Compare subject and body with CRLF/CR converted to LF, trailing spaces/tabs removed per line, trailing whitespace stripped and the exact saved signature after a blank line excluded from the body. Preserve case and interior whitespace. The streak follows confirmation order within one exact category and the same low-risk context. Other categories, automatic sends, simulations, pending approvals and duplicate submissions earn no credit.
+
+Both classification and draft must be HIGH, ready, without warnings, gaps, unanswered requirements, follow-up needs, negative sentiment, high urgency, injection or sensitive financial, legal or security indicators. Refund, complaint and other are excluded. Product questions need answered high-confidence coverage with matching citations for every requirement. Ineligible cases stay manual. The risk checks are conservative heuristics. A live edit, rewrite, rejection, changed or unsafe delivery, failed or uncertain delivery, manual revoke, flagged automatic reply, accuracy or tone below 80%, or detected reopening resets progress and disables automation. Reply detection uses sender and subject after stripping Re prefixes and can over-reset on benign replies. Stop disables all categories and clears progress. Resume leaves them disabled. An already dispatched provider request cannot be recalled.
+
+At 20, eligibility alone grants no authority. For future deployment only, use private server settings INBOX_OPERATOR_KEY (random, 24+ characters), INBOX_DELIVERY_URL (HTTPS), INBOX_DELIVERY_TOKEN, OFFLINE_MOCK_MODE=false and INBOX_REAL_DELIVERY=true. Automation additionally needs INBOX_AUTONOMY=true plus explicit enable for each eligible category. Use an access-controlled environment with trusted reviewers. The shared operator key is not individual login authentication.
+
+The gateway receives POST JSON {id,to,subject,body}, bearer authentication and Idempotency-Key equal to id. Require durable provider deduplication and HTTP 200 with {id,status:"DELIVERED",receipt} only after final delivery. A queued or accepted message is insufficient. Only {id,status:"RETRY",accepted:false} allows another attempt, maximum three with eight seconds each. FAILED with accepted:false is final. Timeout, malformed response or duplicate receipt becomes UNKNOWN. An interrupted reservation older than 90 seconds becomes UNKNOWN on the next delivery request. Reconcile with the provider manually. One durable reservation per draft and mode prevents resubmission. Live attempts serialize by category.
+
+Under /api/v1 use same-origin JSON POST with actor (alias), confirm:true and X-Operator-Key except for simulation. GET autonomy returns categories, revisions and recent history.
+
+- emails/{id}/send takes draft_id and mode SIMULATION or LIVE. Only the stored approved reply can be sent.
+- emails/{id}/dispatch takes draft_id and mode LIVE from a trusted automation caller. The service checks active authorization and safety again, with no individual approval or model-controlled delivery action. No scheduler runs by default.
+- emails/{id}/audit takes rating GOOD or FLAGGED_BAD for an automatic delivery and optional accuracy and tone from 0 to 1.
+- autonomy/{category}/enable requires the current revision. Use autonomy/{category}/revoke or autonomy/all/stop and autonomy/all/resume for overrides.
+
+## Student evaluation
+
+Copy evals/emails.json outside source control. Replace the empty array with up to 500 unique student-written records. Each record contains email (the five import fields sender_name, sender_email, subject, body, received_at with timezone), category (enum or null for blocked classification), review (boolean expecting human handling or unresolved requirements), optional sources (exact article titles) and optional reference (target reply body). Do not commit personal data.
+
+With Task 1 running in offline mode, run npm.cmd run eval -- --file path/to/cases.json. Task 2 uses an isolated in-memory inbox and its normal HTTP knowledge tools. No dispatch occurs. Results include category and review agreement, grounded requirement and citation matches, reference similarity (one minus normalized edit ratio, zero for a missing expected reply), latency, Task 2 tokens and estimated USD excluding Knowledge Brain. Null means unavailable. Reference similarity is not acceptance.
+
+Optionally append --reviews path/to/current-schema-snapshot.db for read-only human acceptance, edit distance, judge scores, latest 20 and comparisons without versus with applied guidance by category and execution mode. Use consistent SQLite backups. Cohorts are observational, not proof of improvement. For the synthetic graduation and revocation checks run npm.cmd test -- tests/delivery.test.ts.
+
+Only for separately authorized paid evaluation, --live requires offline mode disabled, matching Task 1 mode and a configured Anthropic key. Adding --compare repeats the dataset with CLAUDE_FAST_MODEL and CLAUDE_BALANCED_MODEL exchanged. Check per-call success and fallback modes before interpreting results. No student results or live scores are bundled.

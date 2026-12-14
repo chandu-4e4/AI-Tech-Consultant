@@ -35,6 +35,9 @@ export async function checkBrain(base: string, request: typeof fetch = fetch) {
 
 
 export class BrainClient {
+  // A query suggestion is never evidence. Only the next validated ask may cite it.
+  refinement?: string;
+  failureReason?: string;
   constructor(private readonly base: string, private readonly offline: boolean,
     private readonly request: typeof fetch = fetch, private readonly timeout = 10000) {}
 
@@ -75,13 +78,18 @@ export class BrainClient {
   }
 
   async execute({ name, input: { question } }: Decision): Promise<Evidence> {
+    this.refinement=undefined;
+    this.failureReason=undefined;
     let hits: z.infer<typeof searchData>["hits"] = [];
     // Confirm the server mode before /ask, which can invoke a paid model.
     if (name === "lookup_knowledge_base") {
       const search = await this.search(question);
       if (search.query !== question) throw new Review("KB_INVALID_RESPONSE");
       hits = search.hits;
-      if (!search.hits.length) throw new Review("KB_GAP");
+      if (!search.hits.length) {
+        this.failureReason="NO_SEARCH_HITS";
+        throw new Review("KB_GAP");
+      }
     } else {
       await this.call("health", health.shape.data);
     }
@@ -89,10 +97,25 @@ export class BrainClient {
     if (response.question !== question || (response.model_used === "OFFLINE MOCK MODE") !== this.offline) {
       throw new Review("KB_INVALID_RESPONSE");
     }
-    if (!response.answered || !response.citations.length ||
-        response.confidence === "UNKNOWN" || response.confidence === "LOW") throw new Review("KB_GAP");
+    this.failureReason=!response.answered ? "ANSWER_ABSTAINED" : !response.citations.length ? "MISSING_CITATIONS" :
+      ["UNKNOWN","LOW"].includes(response.confidence) ? "LOW_EVIDENCE_CONFIDENCE" : undefined;
+    if(this.failureReason) throw new Review("KB_GAP");
+    if(name==="lookup_knowledge_base" && this.offline && response.citations.some(source=>
+        !hits.some(hit=>hit.chunk_id===source.chunk_id && hit.article_id===source.article_id &&
+          hit.url===source.url && hit.title===source.title && hit.content.startsWith(source.snippet)))){
+      this.failureReason="CITATION_MISMATCH";
+      throw new Review("KB_GAP");
+    }
+    if(this.offline){
+      const source=response.citations[0]!;
+      if(source.article_id) this.refinement=hits
+        .filter(h=>h.article_id===source.article_id && h.url===source.url && h.title===source.title)
+        .flatMap(h=>[...h.content.matchAll(/^#{2,4}\s+([^\n]{5,140})$/gm)].map(m=>m[1]!.trim()))
+        .find(s=>/\b(?:not supported|unavailable|discontinued|no longer available)\b/i.test(s));
+    }
     const citations = response.citations.map(source => {
-      const match = hits.find(h => h.chunk_id === source.chunk_id && h.article_id === source.article_id);
+      const match = hits.find(h => h.chunk_id === source.chunk_id && h.article_id === source.article_id &&
+        h.url===source.url && h.title===source.title);
       // Expand only a verified prefix of the same cited chunk returned by Task 1.
       return match?.content.startsWith(source.snippet) ? { ...source, snippet: match.content } : source;
     });

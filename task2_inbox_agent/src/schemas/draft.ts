@@ -9,6 +9,7 @@ export const composition = z.strictObject({
 export type Composition = z.infer<typeof composition>;
 export type DraftMeta = {
   subject: string;
+  signature?: string;
   mode: Mode | "LOCAL FALLBACK";
   review_status: "DRAFT_READY" | "NEEDS_HUMAN_INPUT";
   citations: (z.infer<typeof citation> & { requirement: string })[];

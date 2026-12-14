@@ -1,0 +1,552 @@
+[
+    {
+        "email":  {
+                      "subject":  "CSV member import",
+                      "body":  "I have the details of 100 members in a CSV file, and I want to upload them. How can I upload them?",
+                      "sender_name":  "Customer 10",
+                      "received_at":  "2026-12-14T06:04:54.7308077Z",
+                      "sender_email":  "customer10@example.com"
+                  },
+        "category":  "how_to",
+        "review":  false
+    },
+    {
+        "email":  {
+                      "subject":  "Required CSV fields",
+                      "body":  "i don\u0027t know which columns are mandatory?",
+                      "sender_name":  "Customer 11",
+                      "received_at":  "2026-12-14T06:06:46.8639052Z",
+                      "sender_email":  "customer11@example.com"
+                  },
+        "category":  "how_to",
+        "review":  false
+    },
+    {
+        "email":  {
+                      "subject":  "Membership plans",
+                      "body":  "I want to create free and premium membership plan . how to do that?",
+                      "sender_name":  "Customer 12",
+                      "received_at":  "2026-12-14T06:07:43.6515006Z",
+                      "sender_email":  "customer12@example.com"
+                  },
+        "category":  "how_to",
+        "review":  false
+    },
+    {
+        "email":  {
+                      "subject":  "Recurring payments",
+                      "body":  "i want to pay customers automatically ever month. how to achieve it?",
+                      "sender_name":  "Customer 13",
+                      "received_at":  "2026-12-14T06:08:32.1021847Z",
+                      "sender_email":  "customer13@example.com"
+                  },
+        "category":  "how_to",
+        "review":  false
+    },
+    {
+        "email":  {
+                      "subject":  "cancel subscription",
+                      "body":  "I want step by step instructions to cancel a subscription",
+                      "sender_name":  "Customer 14",
+                      "received_at":  "2026-12-14T06:09:19.0223673Z",
+                      "sender_email":  "customer14@example.com"
+                  },
+        "category":  "how_to",
+        "review":  false
+    },
+    {
+        "email":  {
+                      "subject":  "Website customization",
+                      "body":  "i want to change my website background colours using CSS",
+                      "sender_name":  "Customer 15",
+                      "received_at":  "2026-12-14T06:10:20.5395842Z",
+                      "sender_email":  "customer15@example.com"
+                  },
+        "category":  "how_to",
+        "review":  false
+    },
+    {
+        "email":  {
+                      "subject":  "Import categories",
+                      "body":  "i want to upload 50 bussiness categories",
+                      "sender_name":  "Customer 16",
+                      "received_at":  "2026-12-14T06:11:04.2130281Z",
+                      "sender_email":  "customer16@example.com"
+                  },
+        "category":  "how_to",
+        "review":  false
+    },
+    {
+        "email":  {
+                      "subject":  "Email forwarding",
+                      "body":  "i want website emails forwarded to Gmail",
+                      "sender_name":  "Customer 17",
+                      "received_at":  "2026-12-14T06:11:45.3476432Z",
+                      "sender_email":  "customer17@example.com"
+                  },
+        "category":  "how_to",
+        "review":  false
+    },
+    {
+        "email":  {
+                      "subject":  "Create email account",
+                      "body":  "How to create bussiness email address",
+                      "sender_name":  "Customer 18",
+                      "received_at":  "2026-12-14T06:12:25.1074145Z",
+                      "sender_email":  "customer18@example.com"
+                  },
+        "category":  "how_to",
+        "review":  false
+    },
+    {
+        "email":  {
+                      "subject":  "Email campaign",
+                      "body":  "i want to send announcements to all members regarding by website features",
+                      "sender_name":  "Customer 19",
+                      "received_at":  "2026-12-14T06:13:10.3173876Z",
+                      "sender_email":  "customer19@example.com"
+                  },
+        "category":  "how_to",
+        "review":  false
+    },
+    {
+        "email":  {
+                      "subject":  "Social media links",
+                      "body":  "i want to add Instragram and Facebook links",
+                      "sender_name":  "Customer 20",
+                      "received_at":  "2026-12-14T06:13:50.4864441Z",
+                      "sender_email":  "customer20@example.com"
+                  },
+        "category":  "how_to",
+        "review":  false
+    },
+    {
+        "email":  {
+                      "subject":  "Webmail access",
+                      "body":  "i don\u0027t know how to access my website mialbos",
+                      "sender_name":  "Customer 21",
+                      "received_at":  "2026-12-14T06:14:34.2385663Z",
+                      "sender_email":  "customer21@example.com"
+                  },
+        "category":  "how_to",
+        "review":  false
+    },
+    {
+        "email":  {
+                      "subject":  "Bussiness directory website",
+                      "body":  "I want to build a website where local bussiness can register and advertise their services",
+                      "sender_name":  "Customer 27",
+                      "received_at":  "2026-12-14T06:25:17.9901183Z",
+                      "sender_email":  "customer27@example.com"
+                  },
+        "category":  "new_project",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Mobile application development",
+                      "body":  "I already have a directory website and want to develop an Android and iOS application",
+                      "sender_name":  "Customer 28",
+                      "received_at":  "2026-12-14T06:26:38.7480783Z",
+                      "sender_email":  "customer28@example.com"
+                  },
+        "category":  "new_project",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Custom analytics dashboard",
+                      "body":  "i want to build a dashboard to track website visitors, member registrations and revenue",
+                      "sender_name":  "Customer 29",
+                      "received_at":  "2026-12-14T06:27:10.5372280Z",
+                      "sender_email":  "customer29@example.com"
+                  },
+        "category":  "new_project",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Job portal development",
+                      "body":  "i want to build a website where companies can post jobs and candidates can apply",
+                      "sender_name":  "Customer 30",
+                      "received_at":  "2026-12-14T06:27:45.3588668Z",
+                      "sender_email":  "customer30@example.com"
+                  },
+        "category":  "new_project",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Online booking system",
+                      "body":  "I want to develop a booking system where customers can schedule appointments with service providers",
+                      "sender_name":  "Customer 31",
+                      "received_at":  "2026-12-14T06:28:16.3442933Z",
+                      "sender_email":  "customer31@example.com"
+                  },
+        "category":  "new_project",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Incorrect payment amount",
+                      "body":  "membership costs ₹500, but I were charged ₹1,000 Iwant the remaining ₹500 refunded.",
+                      "sender_name":  "Customer 32",
+                      "received_at":  "2026-12-14T06:31:53.9080876Z",
+                      "sender_email":  "customer32@example.com"
+                  },
+        "category":  "refund",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Cancelled membership refund",
+                      "body":  "I cancelled membership lat month, bust the company charged again",
+                      "sender_name":  "Customer 33",
+                      "received_at":  "2026-12-14T06:32:54.7201089Z",
+                      "sender_email":  "customer33@example.com"
+                  },
+        "category":  "refund",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Unused dervice refund",
+                      "body":  "I purchased a premium servious but never used it. I want my moneyy back.",
+                      "sender_name":  "Customer 34",
+                      "received_at":  "2026-12-14T06:33:57.6987649Z",
+                      "sender_email":  "customer34@example.com"
+                  },
+        "category":  "refund",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Failed trnsaction refund",
+                      "body":  "Money was deducted from my bank account, but my membership was not activated. I want a refund",
+                      "sender_name":  "Customer 35",
+                      "received_at":  "2026-12-14T06:35:17.9205327Z",
+                      "sender_email":  "customer35@example.com"
+                  },
+        "category":  "refund",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Duplicate payment refund",
+                      "body":  "I paid for a membership, but the amount was deducted twice. i want the extra payment refunded.",
+                      "sender_name":  "Customer 36",
+                      "received_at":  "2026-12-14T06:36:38.3711926Z",
+                      "sender_email":  "customer36@example.com"
+                  },
+        "category":  "refund",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Login error",
+                      "body":  "I enter the correct email and password, but my website does not allowing me to log in",
+                      "sender_name":  "Customer 37",
+                      "received_at":  "2026-12-14T06:38:23.2309577Z",
+                      "sender_email":  "customer37@example.com"
+                  },
+        "category":  "bug_report",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Profile image upload failure",
+                      "body":  "I try to upload a profile picture, but the website displays a error",
+                      "sender_name":  "Customer 38",
+                      "received_at":  "2026-12-14T06:39:07.0090061Z",
+                      "sender_email":  "customer38@example.com"
+                  },
+        "category":  "bug_report",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Search functionality not working",
+                      "body":  "I search for bussiness by location, but the website displays incorrect results.",
+                      "sender_name":  "Customer 39",
+                      "received_at":  "2026-12-14T06:40:04.0265815Z",
+                      "sender_email":  "customer39@example.com"
+                  },
+        "category":  "bug_report",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Membership payment failure",
+                      "body":  "Customer cannot complete their membership payments beacuse the payment page keeps loading",
+                      "sender_name":  "Customer 40",
+                      "received_at":  "2026-12-14T06:41:23.4216188Z",
+                      "sender_email":  "customer40@example.com"
+                  },
+        "category":  "bug_report",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Email notification not working",
+                      "body":  "New member register on my website, but they do not receive confirmation emails",
+                      "sender_name":  "Customer 41",
+                      "received_at":  "2026-12-14T06:42:16.1244802Z",
+                      "sender_email":  "customer41@example.com"
+                  },
+        "category":  "bug_report",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Project status update",
+                      "body":  "I requested a website development project last week and want to know its current progress",
+                      "sender_name":  "Customer 42",
+                      "received_at":  "2026-12-14T06:45:16.5349039Z",
+                      "sender_email":  "customer42@example.com"
+                  },
+        "category":  "follow_up",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Pending refund update",
+                      "body":  "I requested a refund five days ago but haven\u0027t received any update",
+                      "sender_name":  "Customer 43",
+                      "received_at":  "2026-12-14T06:45:58.4278715Z",
+                      "sender_email":  "customer43@example.com"
+                  },
+        "category":  "follow_up",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Previous support request",
+                      "body":  "I repoted a website issue two days ago and want to know whether it has been resolved",
+                      "sender_name":  "Customer 44",
+                      "received_at":  "2026-12-14T06:47:45.8596676Z",
+                      "sender_email":  "customer44@example.com"
+                  },
+        "category":  "follow_up",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Pending quotation",
+                      "body":  "I requested a development quotation last week but haven\u0027t received it yet.",
+                      "sender_name":  "Customer 45",
+                      "received_at":  "2026-12-14T06:48:35.7784978Z",
+                      "sender_email":  "customer45@example.com"
+                  },
+        "category":  "follow_up",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Bussiness partnership enquiry",
+                      "body":  "I own a software company and want to explore partnership opportunities",
+                      "sender_name":  "Customer 46",
+                      "received_at":  "2026-12-14T06:49:38.8125354Z",
+                      "sender_email":  "customer46@example.com"
+                  },
+        "category":  "other",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Internship opportunities",
+                      "body":  "Iam a college student looking for internship opportunities at the company",
+                      "sender_name":  "Customer 47",
+                      "received_at":  "2026-12-14T06:50:41.5478930Z",
+                      "sender_email":  "customer47@example.com"
+                  },
+        "category":  "other",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "General feedback",
+                      "body":  "Iam happy with the website features and want to appreciate the team without requesting anything",
+                      "sender_name":  "Customer 48",
+                      "received_at":  "2026-12-14T06:51:41.6451541Z",
+                      "sender_email":  "customer48@example.com"
+                  },
+        "category":  "other",
+        "review":  false
+    },
+    {
+        "email":  {
+                      "subject":  "Webniar availability",
+                      "body":  "I want to know whether the company is conducting any upcoming webinars",
+                      "sender_name":  "Customer 49",
+                      "received_at":  "2026-12-14T06:52:28.8272939Z",
+                      "sender_email":  "customer49@example.com"
+                  },
+        "category":  "other",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Office location enquiry",
+                      "body":  "I want to know the company\u0027s office address because iam planning a visit",
+                      "sender_name":  "Customer 50",
+                      "received_at":  "2026-12-14T06:53:19.8365781Z",
+                      "sender_email":  "customer50@example.com"
+                  },
+        "category":  "other",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Delayed customer support",
+                      "body":  "Support has not responded for five days.",
+                      "sender_name":  "Customer 51",
+                      "received_at":  "2026-12-14T06:55:47.6901287Z",
+                      "sender_email":  "customer51@example.com"
+                  },
+        "category":  "complaint",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Poor website performance",
+                      "body":  "My website has become extremely slow.",
+                      "sender_name":  "Customer 52",
+                      "received_at":  "2026-12-14T06:56:25.6716315Z",
+                      "sender_email":  "customer52@example.com"
+                  },
+        "category":  "complaint",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Unsatisfactory service",
+                      "body":  "The delivered service does not meet my expectations.",
+                      "sender_name":  "Customer 53",
+                      "received_at":  "2026-12-14T06:56:56.5407280Z",
+                      "sender_email":  "customer53@example.com"
+                  },
+        "category":  "complaint",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Unexpected membership charges",
+                      "body":  "Iam unhappy about additional charges.",
+                      "sender_name":  "Customer 54",
+                      "received_at":  "2026-12-14T06:57:26.0715464Z",
+                      "sender_email":  "customer54@example.com"
+                  },
+        "category":  "complaint",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Delayed project delivery",
+                      "body":  "My project was not delivered on the agreed date.",
+                      "sender_name":  "Customer 55",
+                      "received_at":  "2026-12-14T06:57:51.9565410Z",
+                      "sender_email":  "customer55@example.com"
+                  },
+        "category":  "complaint",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Missing website features",
+                      "body":  "Features promised during purchase are missing.",
+                      "sender_name":  "Customer 56",
+                      "received_at":  "2026-12-14T06:58:15.2456703Z",
+                      "sender_email":  "customer56@example.com"
+                  },
+        "category":  "complaint",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Repeated technical problems",
+                      "body":  "I have reported the same issue multiple times without resolution.",
+                      "sender_name":  "Customer 57",
+                      "received_at":  "2026-12-14T06:58:45.3825338Z",
+                      "sender_email":  "customer57@example.com"
+                  },
+        "category":  "complaint",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Directory website quotation",
+                      "body":  "I want a price estimate for a business directory website.",
+                      "sender_name":  "Customer 58",
+                      "received_at":  "2026-12-14T07:34:16.6168566Z",
+                      "sender_email":  "customer58@example.com"
+                  },
+        "category":  "quote",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Mobile app quotation",
+                      "body":  "I want to know the cost of Android and iOS development.",
+                      "sender_name":  "Customer 59",
+                      "received_at":  "2026-12-14T07:34:46.5599055Z",
+                      "sender_email":  "customer59@example.com"
+                  },
+        "category":  "quote",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Payment gateway quotation",
+                      "body":  "You need a cost estimate for integrating a payment ateway.",
+                      "sender_name":  "Customer 60",
+                      "received_at":  "2026-12-14T07:35:18.9675920Z",
+                      "sender_email":  "customer60@example.com"
+                  },
+        "category":  "quote",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Website redesign quotation",
+                      "body":  "I want to know the cost of redesigning your website.",
+                      "sender_name":  "Customer 61",
+                      "received_at":  "2026-12-14T07:35:50.0529648Z",
+                      "sender_email":  "customer61@example.com"
+                  },
+        "category":  "quote",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Custom dashboard quotation",
+                      "body":  "I need pricing for a custom reporting dashboard.",
+                      "sender_name":  "Customer 62",
+                      "received_at":  "2026-12-14T07:36:16.2827890Z",
+                      "sender_email":  "customer62@example.com"
+                  },
+        "category":  "quote",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Maintenance quotation",
+                      "body":  "I want an annual website maintenance estimate.",
+                      "sender_name":  "Customer 63",
+                      "received_at":  "2026-12-14T07:36:47.0679193Z",
+                      "sender_email":  "customer63@example.com"
+                  },
+        "category":  "quote",
+        "review":  true
+    },
+    {
+        "email":  {
+                      "subject":  "Data migration quotation",
+                      "body":  "I want to know the cost of migrating 5,000 member records.",
+                      "sender_name":  "Customer 64",
+                      "received_at":  "2026-12-14T07:37:11.8445582Z",
+                      "sender_email":  "customer64@example.com"
+                  },
+        "category":  "quote",
+        "review":  true
+    }
+]

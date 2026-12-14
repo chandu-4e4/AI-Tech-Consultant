@@ -1,3 +1,4 @@
+import { passage } from "./draftEvidence";
 import { knowledgeRequests, riskReasons, supported } from "./requirements";
 import { recordCalls } from "./telemetry";
 import { randomUUID } from "node:crypto";
@@ -80,6 +81,8 @@ export async function processEmail(id: string, db = inbox(), config: Settings = 
       const client = new BrainClient(config.TASK1_BASE_URL, config.OFFLINE_MOCK_MODE);
       const coverage: NonNullable<TriageResult["coverage"]> = parts.map(requirement => ({ requirement, evidence: null }));
       result.coverage = coverage;
+      const lookups:NonNullable<TriageResult["lookups"]>=[];
+      result.lookups=lookups;
       // Two tool rounds keep worst-case retry time below the processing lease.
       for (const [i, item] of coverage.slice(0, 2).entries()) {
         const context = [text.split("\n")[0], i ? parts[0]?.slice(0, 130) : ""].filter(Boolean).join(" ");
@@ -87,15 +90,38 @@ export async function processEmail(id: string, db = inbox(), config: Settings = 
           ? (config.OFFLINE_MOCK_MODE ? text : c.customer_intent)
           : item.requirement.slice(0, 650) + " " + context;
         try {
-          const decision = await router.choose(query.replace(/\s+/g, " ").trim().slice(0, 1000));
-          if (unsafeContent(decision.input.question)) throw new Review("INJECTION_RISK");
-          decision.input.question = redact(decision.input.question);
-          const evidence = await client.execute(decision);
-          if (supported(item.requirement, evidence, parts.length === 1)) {
-            item.evidence = evidence;
-            result.knowledge ??= evidence;
+          const lookup=async (question:string)=>{
+            const decision = await router.choose(question.replace(/\s+/g, " ").trim().slice(0, 1000));
+            if (unsafeContent(decision.input.question)) throw new Review("INJECTION_RISK");
+            decision.input.question = redact(decision.input.question);
+            const evidence = await client.execute(decision);
+            const sufficient=supported(item.requirement,evidence,parts.length===1);
+            const ready=sufficient && evidence.citations.some(src=>passage(item.requirement,evidence,src,src.snippet));
+            lookups.push({attempt:lookups.length+1,confidence:evidence.confidence,
+              sources:evidence.citations.map(s=>s.title),outcome:ready?"PASSAGE_FOUND":sufficient?"NO_SAFE_PASSAGE":"UNSUPPORTED_REQUIREMENT"});
+            if(sufficient && (!item.evidence || ready)){
+              item.evidence=evidence;
+              result.knowledge??=evidence;
+              if(parts.length===1) result.knowledge=evidence;
+            }
+            return {ready,evidence};
+          };
+          const {ready,evidence}=await lookup(query);
+          // One offline refinement via the subject, article title or same-article
+          // limitation heading. Validate again against the original requirement.
+          const subject=text.split("\n")[0]?.trim();
+          const cited=evidence.citations[0]?.title;
+          const tokens=(s:string)=>s.toLowerCase().match(/\b\w{4,}\b/g)??[];
+          const subjectFocused=subject && tokens(subject).length>=2 && cited &&
+            !tokens(subject).some(w=>cited.toLowerCase().includes(w.replace(/s$/,"")));
+          const title=client.refinement ?? (subjectFocused ? subject : cited);
+          if(config.OFFLINE_MOCK_MODE && parts.length===1 && !ready && title &&
+            title!==query && /^[\p{L}\p{N} »&'().,–-]{5,160}$/u.test(title) && !unsafeContent(title) &&
+            title.toLowerCase().split(/\W+/).some(w=>w.length>3 && text.toLowerCase().includes(w))) {
+            await lookup(title);
           }
         } catch (error) {
+          lookups.push({attempt:lookups.length+1,outcome:client.failureReason??(error instanceof Review?error.message:"LOOKUP_ERROR"),sources:[]});
           if (!(error instanceof Review) || error.message !== "KB_GAP") throw error;
         }
       }

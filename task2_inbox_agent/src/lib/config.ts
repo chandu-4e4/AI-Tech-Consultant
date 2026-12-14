@@ -9,6 +9,12 @@ const baseUrl = z.url({ protocol: /^https?$/ }).refine(value => {
 }).transform(value => value.replace(/\/+$/, ""));
 
 export const environment = z.object({
+  INBOX_REAL_DELIVERY: z.enum(["true","false"]).default("false").transform(v=>v==="true"),
+  INBOX_AUTONOMY: z.enum(["true","false"]).default("false").transform(v=>v==="true"),
+  INBOX_DELIVERY_URL: z.string().optional(),
+  INBOX_DELIVERY_TOKEN: z.string().optional(),
+  INBOX_OPERATOR_KEY: z.string().optional(),
+  INBOX_REVIEW_JUDGE: z.enum(["true","false"]).default("false").transform(v=>v==="true"),
   INBOX_COMPANY: z.string().trim().regex(/^[\p{L}\p{N} &.'-]{1,70}$/u).default("Support Team"),
   INBOX_SIGN_OFF: z.string().trim().regex(/^[\p{L} ,.'-]{1,45}$/u).default("Kind regards,"),
   INBOX_TONE: z.enum(["warm", "formal", "concise"]).default("warm"),

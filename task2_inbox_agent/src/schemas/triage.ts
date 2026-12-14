@@ -45,6 +45,7 @@ export type TriageResult = {
   knowledge: Evidence | null;
   review_reason: string | null;
   review_reasons?: string[];
+  lookups?: {attempt:number;outcome:string;sources:string[];confidence?:string}[];
   coverage?: { requirement: string; evidence: Evidence | null }[];
   mode: Mode;
   calls: Trace[];

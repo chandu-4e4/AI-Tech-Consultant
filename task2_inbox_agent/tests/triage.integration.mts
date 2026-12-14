@@ -25,7 +25,7 @@ async function launch(command: string, args: string[], cwd: string, extra: Recor
   const base = "http://127.0.0.1:" + port;
   const child = spawn(command, [...args, String(port)], { cwd, windowsHide: true, stdio: "inherit",
     env: { ...process.env, ...extra, ANTHROPIC_API_KEY: "", DAILY_SYNC_ENABLED: "false",
-      NEXT_TELEMETRY_DISABLED: "1", OFFLINE_MOCK_MODE: "true" } });
+      INBOX_REAL_DELIVERY:"false",INBOX_AUTONOMY:"false",NEXT_TELEMETRY_DISABLED: "1", OFFLINE_MOCK_MODE: "true" } });
   children.push(child);
   for (let n = 0; n < 100; n++) {
     assert.equal(child.exitCode, null);
@@ -126,6 +126,87 @@ try {
   const box = (await (await fetch(api + "?view=drafts")).json()).data;
   assert.equal(box.total, 2);
   assert.equal(box.totals.drafts, 2);
+  const reviewUrl = endpoint + "/review";
+  const edit = { draft_id: draft.id, action: "EDIT", subject: draft.subject, reviewer: "test",
+    body: draft.body.replace(/^Hi,/, "Hello,") + "\nThank you.", comments: "Prefer a formal tone." };
+  const decisions = await Promise.all([post(reviewUrl,edit), post(reviewUrl,edit)]);
+  assert.deepEqual(decisions.map(r=>r.status).sort(), [201,409]);
+  const review = (await (await fetch(reviewUrl)).json()).data;
+  assert.equal(review.originalBody,draft.body);
+  assert.equal(review.finalBody,edit.body);
+  assert.deepEqual((await (await fetch(draftUrl)).json()).data,draft);
+  assert((await (await fetch(page)).text()).includes("Approved"));
+  const base = web+"/api/v1/learnings";
+  const candidate = (await (await fetch(base)).json()).data[0];
+  assert.equal(candidate.state,"PENDING");
+  assert.equal(candidate.feedbackId,review.id);
+  const rule = base+"/"+candidate.id;
+  assert.equal((await post(rule+"/approve",{reviewer:"lead",version:1})).status,200);
+  const next = await post(api,{...fixture,subject:"Synthetic violet theme settings"});
+  const nextEndpoint = api+"/"+(await next.json()).data.id;
+  assert.equal((await post(nextEndpoint+"/process")).status,200);
+  const learned = (await (await post(nextEndpoint+"/draft")).json()).data;
+  assert.deepEqual(learned.learning_ids_used,[candidate.id]);
+  assert(learned.body.startsWith("Hello,"));
+  assert.equal((await post(rule+"/undo",{reviewer:"lead",version:2})).status,200);
+  assert.deepEqual((await (await fetch(nextEndpoint+"/draft")).json()).data,learned);
+  assert.equal((await post(nextEndpoint+"/review",{draft_id:learned.id,reviewer:"lead",action:"ACCEPT"})).status,201);
+  const quality = (await (await fetch(web+"/api/v1/quality")).json()).data;
+  assert.equal(quality.reviewed,2);
+  assert.equal(quality.acceptance_rate,0.5);
+  assert.equal(quality.after.accepted,1);
+  assert.equal(quality.before.acceptance_rate,0);
+  assert.equal(quality.after.acceptance_rate,1);
+  assert.equal(quality.after.mean_distance,0);
+  assert(quality.before.mean_distance > 0);
+  assert.equal(quality.judge_count,0);
+  const dated = await (await fetch(web+"/learnings?date=2020-01-01")).text();
+  assert(dated.includes("Before 2020-01-01") && dated.includes("Before and after by category"));
+  assert.equal((await post(web+"/api/v1/feedback/"+review.id+"/retry",{attempt:1})).status,409);
+  console.log("OFFLINE ONLY · scripted reviews", JSON.stringify({before:quality.before,after:quality.after}));
+  assert((await (await fetch(web+"/learnings")).text()).includes("Review history"));
+  const quote = await post(api,{...fixture,subject:"TEST ONLY - Website development quotation",
+    body:"Hello, I am interested in developing a business directory website. Could you provide a quotation for this project? Thank you."});
+  assert.equal(quote.status,201);
+  const quoteId = (await quote.json()).data.id;
+  const quoteEndpoint = api+"/"+quoteId;
+  const quoteTriage = (await (await post(quoteEndpoint+"/process")).json()).data;
+  assert.equal(quoteTriage.classification.category,"quote");
+  assert.equal(quoteTriage.status,"TRIAGED");
+  const quoteDraft = (await (await post(quoteEndpoint+"/draft")).json()).data;
+  const corrected = (await (await post(quoteEndpoint+"/review",{draft_id:quoteDraft.id,action:"EDIT",reviewer:"synthetic",
+    subject:quoteDraft.subject,body:"Dear Customer, please confirm the scope.",
+    comments:"Use a formal tone for quote requests. Avoid casual greetings and use professional business language."})).json()).data;
+  assert.equal(corrected.extraction.candidate,"PENDING");
+  assert.equal(corrected.extraction.attempt,1);
+  const pendingPage = await (await fetch(web+"/?email="+quoteId)).text();
+  assert(pendingPage.includes("PENDING") && pendingPage.includes("Attempt"));
+  const noSignal = (await (await post(api+"/"+multiId+"/review",{draft_id:holding.id,action:"REJECT",
+    reviewer:"synthetic",comments:"Needs another look."})).json()).data;
+  assert.equal(noSignal.learning,"NO_SIGNAL");
+  const reviewedRows = (await (await fetch(api)).json()).data.rows;
+  assert.equal(reviewedRows.find((r:{id:string})=>r.id===quoteId).review_action,"EDIT");
+  assert.equal(reviewedRows.find((r:{id:string})=>r.id===multiId).review_action,"REJECT");
+  for(let i=0;i<2;i++) {
+    const detail = (await (await fetch(api+"/"+multiId)).json()).data;
+    const persisted = (await (await fetch(api+"/"+multiId+"/review")).json()).data;
+    assert.deepEqual(detail.extraction,persisted.extraction);
+    assert.equal(detail.extraction.outcome,"NO_SIGNAL");
+    assert.equal(detail.extraction.attempt,1);
+    const reload = await (await fetch(web+"/?email="+multiId,{cache:"no-store"})).text();
+    const visible = reload.replace(/<script[\s\S]*?<\/script>/gi,"").replace(/<[^>]*>/g,"");
+    assert(visible.includes("Learning · NO_SIGNAL · Attempt 1 · COMPLETE"));
+  }
+  const send={draft_id:learned.id,mode:"SIMULATION",actor:"tester",confirm:true};
+  assert.equal((await (await post(nextEndpoint+"/send",send)).json()).data.state,"SIMULATED");
+  assert.equal((await post(nextEndpoint+"/send",send)).status,409);
+  assert.equal((await post(nextEndpoint+"/send",{...send,mode:"LIVE"})).status,403);
+  const counters=(await (await fetch(web+"/api/v1/autonomy")).json()).data.categories;
+  assert(counters.every((r:{totalSent:number})=>r.totalSent===0));
+  assert(counters.some((r:{simulated:number})=>r.simulated===1));
+  console.log("PASS: isolated simulation, duplicate prevention and live lock");
+  console.log("PASS: quotation, formal feedback and persisted extraction details across fresh HTTP renders");
+  console.log("PASS: unsent human review, candidate approval, future draft, undo and metrics");
   console.log("PASS: grounded and review-only drafts, concurrent requests, detail, retrieval and mailbox");
   console.log("PASS: compound question with partial coverage routed to human review");
   console.log("PASS: isolated offline search, ask, persistence, detail, duplicate prevention and batch review");
