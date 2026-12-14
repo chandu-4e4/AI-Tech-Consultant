@@ -39,7 +39,7 @@ Incremental sync compares article and image hashes even when sitemap dates have 
 
 **Retrieval.** Overlapping chunks retain context near boundaries. SQLite FTS5 ranks literal terms such as field names. Cosine similarity ranks local embeddings. Reciprocal rank fusion combines their positions because the raw scores have different scales. Offline mode substitutes deterministic hash vectors for FastEmbed, so its ranking can differ from live operation.
 
-The answer service rejects citation IDs outside the retrieved set and can lower confidence when sources compete. An unresolved question can enter the expert queue. Resolving it indexes a versioned expert answer. Undo removes that correction from active retrieval while preserving its history.
+Reranking favors the requested action and its object. The answer service checks cited evidence against the request, rejects citation IDs outside the retrieved set and can lower confidence when sources compete. Offline answers quote complete source blocks and flag potentially missing steps. An unresolved question can enter the expert queue. Resolving it indexes a versioned expert answer. Undo removes that correction from active retrieval while preserving its history.
 
 **Screenshots.** Image hashes and prompt versions allow caption reuse. The live vision prompt requests visible text, controls, settings and menu paths. Caption chunks link back to the article and image. Offline captions use alt text or article context and cannot establish what appears in the pixels.
 
@@ -55,7 +55,7 @@ Reviewers can accept, edit, rewrite or reject. The original draft and final deci
 
 **Delivery.** Eligibility requires 20 consecutive qualifying live deliveries in the same category. Each needs human acceptance, zero subject and body differences after normalizing line endings, trailing whitespace and the standard signature, and a unique delivery receipt. Simulations, unsent approvals and automatic sends earn no credit.
 
-Activation also requires live configuration, an operator key and explicit category authorization. High confidence alone cannot override financial, legal, security, urgency, injection or evidence checks. Corrections, poor audits, reopened issues, failed or uncertain deliveries and manual revocation reset progress. Emergency stop disables all categories. A durable claim prevents duplicate sends. Only explicit non-acceptance marked retryable permits another attempt. An ambiguous outcome requires provider reconciliation.
+Real delivery and autonomy remain disabled. Activation requires live configuration, an operator key and explicit category authorization. High confidence alone cannot override financial, legal, security, urgency, injection or evidence checks. Corrections, poor audits, reopened issues, failed or uncertain deliveries and manual revocation reset progress. Emergency stop disables all categories. A durable claim prevents duplicate sends. Only explicit non-acceptance marked retryable permits another attempt. An ambiguous outcome requires provider reconciliation.
 
 ## 5. Task 3 — Meeting to Scope of Work
 
@@ -90,11 +90,13 @@ The implementation differs from the specification in several places. Task 2 has 
 
 ## 9. Verified results and current limitations
 
-Recorded automated test runs passed **263 tests** across Task 1 (44), Task 2 (181) and Task 3 (38).
+The latest respective runs passed **274 automated tests** across Task 1 (53), Task 2 (183) and Task 3 (38, prior verification). All three applications started through `run.py` and returned HTTP 200 from their health endpoints.
 
-The saved Task 2 baseline and improved reports cover the same 50 offline emails.
+Task 1’s full crawl processed 1,560 articles with zero failures. Incremental sync processed 1,560 with zero failures, additions or updates, and removed 10 obsolete navigation entries. There are 1,560 active articles. Robots restrictions were respected. Genuine screenshot understanding remains unverified.
 
-| Measure | Baseline | Improved |
+The Task 2 baseline and final connected runs cover the same 50 emails in offline mock mode. The final run averaged 244.33 ms and incurred $0 in API costs. See [the final report](task2_inbox_agent/evals/final_results.json).
+
+| Measure | Baseline | Final connected |
 |---|---:|---:|
 | Classification accuracy | 62% | 100% |
 | Human-review agreement | 74% | 84% |
@@ -102,8 +104,8 @@ The saved Task 2 baseline and improved reports cover the same 50 offline emails.
 
 Better classification brought six more questions into retrieval. Eight cases received extra review and zero required reviews were missed. The evaluator counts unresolved requirements as needing review, even when a draft exists.
 
-Task 3 ran 20 synthetic cases. These results measure offline behavior on known examples. They cannot establish performance on unseen data or live Claude. Full knowledge-base crawling, genuine meeting recordings and live model comparisons remain pending.
+Task 3 passed 92/92 applicable checks across 20 synthetic cases using mocked Task 1 responses. The mean was 52.45 ms and API cost was $0. The three genuine recorded meetings and transcript evaluation remain pending, as do live Claude evaluation and model comparison. See [the synthetic report](task3_meeting_to_sow/evals/synthetic_results.json).
 
 ## 10. Future improvements
 
-Complete ingestion and test screenshot-only questions against real images. Evaluate citation correctness and abstention on unseen emails and three recorded meetings, including a scope change. Compare live models on the same cases for quality, latency and cost. Before wider deployment, add authenticated roles, secure hosting, dedicated follow-up management and durable delivery scheduling with receipt reconciliation.
+Test screenshot-only questions against real images where permitted. Evaluate citation correctness and abstention on unseen emails and three recorded meetings, including a scope change. Compare live models on the same cases for quality, latency and cost. Before wider deployment, add authenticated roles, secure hosting, dedicated follow-up management and durable delivery scheduling with receipt reconciliation.

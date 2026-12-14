@@ -31,6 +31,8 @@ export function knowledgeRequests(input: string) {
   for(const part of questions.length ? questions : parts) {
     const previous=distinct.at(-1);
     if(previous && /^how (?:to|can (?:i|we)|do (?:i|we)) (?:do|achieve|accomplish) (?:that|this|it)$/i.test(part)) continue;
+    const repeated = part.match(/^how (?:to|can (?:i|we)|do (?:i|we)) (\w+) (?:them|it|that|this)$/i);
+    if (previous && repeated && new RegExp(`\\b${repeated[1]}\\b`, "i").test(previous)) continue;
     // A restated action with the same object is one request. Never collapse
     // qualifiers such as limits, negation, or a separate fields question.
     const action=(s:string)=>s.toLowerCase().replace(/^(?:(?:i|we) (?:need|want|would like) to|how (?:can|do) (?:i|we)|how to)\s+/,"");
@@ -39,6 +41,24 @@ export function knowledgeRequests(input: string) {
     }else distinct.push(part);
   }
   return distinct;
+}
+
+export function knowledgeQuery(requirement: string, subject: string, earlier?: string) {
+  const topic = (s: string) => s.trim().replace(/[.?!]+$/, "");
+  const contextual = /\b(?:it|them|that|this|these|those)\b/i.test(requirement);
+  const technology = requirement.match(/\b(?:using|with|via)\s+([A-Z][A-Z0-9]{1,8})\b/);
+  // A named technique is useful query context. Preserve the original request
+  // for evidence validation, even when searching for its configuration page.
+  if (technology && /\b(?:change|edit|customi[sz]e|style|design)\b/i.test(requirement) &&
+      !/\b(?:fields?|columns?|limit|mandatory|required|not|without|only)\b/i.test(requirement)) {
+    return `configure custom ${technology[1]} for ${topic(requirement)}`;
+  }
+  const request = topic(requirement);
+  if (contextual || /\b(?:fields?|columns?|headers?|limits?)\b/i.test(request) || earlier) {
+    return [request, topic(subject), earlier?.slice(0, 130)].filter(Boolean).join(" ");
+  }
+  // Keep subject context separate from the object of the requested action.
+  return [request, topic(subject)].filter(Boolean).join(". ");
 }
 
 export function digest(input: string) {
@@ -76,11 +96,12 @@ export function riskReasons(raw: string, c: Triage) {
 
 const fields = /\b(fields?|columns?|headers?|attributes?)\b/i;
 const required = /\b(required|mandatory|must|necessary|compulsory|minimum|needed)\b/i;
+export const isRequiredFieldRequest = (text: string) => fields.test(text) && required.test(text);
 const procedure = /\b(how|steps?|procedure|instructions?|process)\b/i;
 export function supported(part: string, evidence: Evidence, single = false) {
   // Evaluate source text only. A title or a repeated question is not evidence.
   const text = evidence.citations.map(s => s.snippet.replace(/https?:\/\/\S+/gi, "").replace(/[*#\x60]/g, "")).join("\n");
-  if (fields.test(part) && required.test(part)) {
+  if (isRequiredFieldRequest(part)) {
     return text.replace(/(?:fields?|columns?|attributes?|headers?)\s*\n\s*[-•]\s*/gi, m => m.trim().slice(0, -1).trim() + ": ")
       .replace(/:\s*\n\s*[-+•]?\s*/g, ": ").split(/\n|[.!?]\s+/).some(line => {
       if (!fields.test(line) || !required.test(line) ||

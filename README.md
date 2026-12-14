@@ -45,4 +45,6 @@ foreach ($task in 'task1_knowledge_brain', 'task3_meeting_to_sow') {
 npm.cmd --prefix task2_inbox_agent test
 ```
 
-**Limitations.** Missing evidence can require human review. Estimates are provisional. A full knowledge-base crawl, three genuine role-play recordings and live Claude evaluations remain unverified.
+**Verified status.** All three apps returned HTTP 200 on their health endpoints when started through `run.py`. The full crawl processed 1,560 articles without failures. The latest respective test runs passed 274 tests.
+
+**Limitations.** Missing evidence goes to human review. Estimates are provisional. Real email delivery and autonomy are disabled. Genuine screenshot understanding, three recorded client meetings and live Claude evaluations remain pending.

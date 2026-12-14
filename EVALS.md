@@ -6,30 +6,30 @@ Offline mock mode replaces Claude with deterministic logic. Automated tests chec
 
 The Knowledge Brain uses synthetic documents, the Inbox Agent uses 50 student-prepared emails, and Meeting to Scope of Work uses synthetic transcripts. All three datasets informed development. None is an independent test of generalization.
 
-For this report, I reran the Task 1 evaluator in memory and checked both saved Task 2 reports against the email labels. Automated test counts, build checks, integration results, manual observations and the Task 3 console results come from prior verification. I did not repeat those runs.
+This report uses the latest respective test runs, prior integration checks and the saved final evaluation reports. The Task 1 fixture timings come from an earlier in-memory run.
 
 ## 2. Task 1 — Knowledge Brain
 
-**44 automated tests passed independently.** The offline evaluator passed **20/20** cases. Mean answer latency was **6.47 ms**, P95 was **9.59 ms**, and API expenditure was **$0**. The run used an isolated in-memory SQLite database, so timing excludes normal disk and HTTP overhead.
+**53 automated tests and mypy passed.** The offline fixture evaluator passed **20/20**. An earlier isolated in-memory run measured 6.47 ms mean and 9.59 ms P95 at $0 API cost. Those timings exclude normal disk and HTTP overhead.
 
 - Ten text and five screenshot cases passed the answer keyword, expected source and citation checks. The evaluator reported 100% citation precision and evidence recall against fixture keywords.
 - Three unanswerable questions and two removed-article questions returned UNKNOWN, cited nothing and opened expert escalations.
 - Separate automated tests covered expert corrections, retrieval of learned knowledge and rollback.
 
-The screenshot fixtures supplied text descriptions. They cannot establish whether a model can interpret pixels. The limited live article crawl also leaves full knowledge-base coverage unverified.
+The full website crawl processed 1,560 articles with zero failures. Incremental sync processed 1,560 with zero failures, additions or updates and removed 10 obsolete navigation entries. The index has 1,560 active articles. Robots restrictions were respected. Genuine screenshot understanding remains unverified because the screenshot fixtures supplied text descriptions.
 
 ## 3. Task 2 — Inbox Agent
 
-**181 automated tests passed independently.** Strict TypeScript checks, ESLint, the production build and offline HTTP integration passed in prior verification.
+**183 automated tests, TypeScript checks and lint passed.** The production build and offline HTTP integration passed in prior verification. The final run used the expanded Task 1 index in offline mock mode. See [the saved final report](task2_inbox_agent/evals/final_results.json).
 
-| Saved report metric | Baseline | Improved |
-|---|---:|---:|
-| Emails processed | 50/50 | 50/50 |
-| Correct category | 31/50 (62%) | 50/50 (100%) |
-| Human-review agreement | 37/50 (74%) | 42/50 (84%) |
-| Grounded responses | 0/6 (0%) | 4/12 (33.33%) |
-| Mean latency (ms) | 61.60 | 34.73 |
-| Task 2 API expenditure | $0 | $0 |
+| Saved report metric | Baseline | Earlier improved | Final connected |
+|---|---:|---:|---:|
+| Emails processed | 50/50 | 50/50 | 50/50 |
+| Correct category | 31/50 (62%) | 50/50 (100%) | 50/50 (100%) |
+| Human-review accuracy | 37/50 (74%) | 42/50 (84%) | 42/50 (84%) |
+| Grounded responses | 0/6 (0%) | 4/12 (33.33%) | 4/12 (33.33%) |
+| Mean latency (ms) | 61.60 | 34.73 | 244.33 |
+| Task 2 API expenditure | $0 | $0 | $0 |
 
 **Correct classifications by expected category**
 
@@ -40,22 +40,22 @@ The screenshot fixtures supplied text descriptions. They cannot establish whethe
 | Refund | 4/5 | 5/5 | Follow-up | 0/4 | 4/4 |
 | Bug report | 4/5 | 5/5 | Other | 5/5 | 5/5 |
 
-Review agreement compares the expected decision with draft readiness. Missing drafts and unanswered requirements count as review. The improved run produced **eight extra reviews and zero missed required reviews**.
+Review agreement compares the expected decision with draft readiness. Missing drafts and unanswered requirements count as review. The final connected run produced **eight extra reviews and zero missed required reviews**.
 
 Grounding depends on expected sources, lookup decisions or recorded coverage. Six more how-to emails entered the check after classification improved, so the rates cover different subsets. Each requirement needs matching cited evidence, with no unanswered items. Eight cases remained unresolved.
 
 | Cases | Recorded obstacle |
 |---|---|
 | CSV member import and mandatory fields | Evidence failed to cover the requested steps or fields. |
-| Membership plans, category import, mailbox creation and social links | No passage passed draft safety and evidence checks. |
-| Recurring payments | Search returned no hits. Financial risk also required review. |
-| Subscription cancellation | The citation failed to match the retrieved evidence. |
+| Membership plans and subscription cancellation | Retrieved passages did not provide a safe, verified procedure. |
+| Recurring payments | Financial risk required review. |
+| Category import, mailbox creation and social links | Task 1 abstained on the submitted queries. |
 
-Prior manual checks covered editing and approving a reply, approving a proposed style memory, reusing it in a later matching draft and simulating delivery. Approval leaves the reply unsent. Simulation adds no genuine deliveries to the autonomy counter. Memory reuse demonstrates a workflow, without establishing causal quality gains or autonomous delivery reliability.
+Prior manual checks covered editing and approving a reply, approving a proposed style memory, reusing it in a later matching draft and simulating delivery. Approval leaves the reply unsent. Simulation adds no genuine deliveries to the autonomy counter. Real delivery and autonomy remain disabled. Memory reuse demonstrates a workflow, without establishing causal quality gains or autonomous delivery reliability.
 
 ## 4. Task 3 — Meeting to Scope of Work
 
-**38 automated tests passed independently**, and mypy passed. The latest independent 20-case synthetic run showed **47.85 ms mean latency** in the console and **$0 API expenditure**. No saved JSON report was available for this previously observed timing. Checks apply to different subsets.
+**38 automated tests and mypy passed in prior verification.** The final saved evaluation passed **92/92 applicable checks across 20 synthetic cases**, with **52.45 ms mean latency** and **$0 API expenditure**. It used mocked Task 1 responses. See [the saved synthetic report](task3_meeting_to_sow/evals/synthetic_results.json).
 
 | Check | Passed |
 |---|---:|
@@ -77,8 +77,8 @@ Haiku is configured for query rewriting, triage and meeting discovery. Sonnet ha
 
 ## 6. Reliability and failure testing
 
-The three suites passed **263 independently verified automated tests** (44 + 181 + 38). Prior failure tests confirmed that unavailable Task 1 service, missing evidence and unsupported citations trigger review or clarification. Duplicate ingestion was blocked. Financial requests and prompt injection could not bypass review. Unapproved exports stayed locked, and follow-up changes preserved approved versions.
+The latest respective suites passed **274 automated tests** (53 + 183 + 38). All three apps started through `run.py` and returned HTTP 200 from their health endpoints. Prior failure tests confirmed that unavailable Task 1 service, missing evidence and unsupported citations trigger review or clarification. Duplicate ingestion was blocked. Financial requests and prompt injection could not bypass review. Unapproved exports stayed locked, and follow-up changes preserved approved versions.
 
 ## 7. Limitations and next evaluation steps
 
-Complete ingestion and test genuine screenshot understanding. Record and transcribe the **three pending role-play meetings**. Retest the eight grounding gaps, then evaluate unseen examples with a fixed knowledge-dependent subset. Compare live Claude models on matched inputs. Validate authentication, delivery receipts and failure recovery before production use.
+Test genuine screenshot understanding on permitted images. Record, transcribe and evaluate the **three pending genuine client meetings**. Retest the eight grounding gaps, then evaluate unseen examples with a fixed knowledge-dependent subset. Compare live Claude models on matched inputs. Validate authentication, delivery receipts and failure recovery before production use.

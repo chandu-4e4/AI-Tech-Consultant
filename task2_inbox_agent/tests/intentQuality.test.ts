@@ -74,6 +74,24 @@ it("rejects a mismatched article URL even with matching identifiers",async()=>{
   await expect(client.execute({name:"lookup_knowledge_base",input:{question:evidence.question}})).rejects.toThrow("KB_GAP");
   expect(client.failureReason).toBe("CITATION_MISMATCH");
 });
+it("accepts a complete citation on a chunk boundary without weakening prefix verification", async()=>{
+  const content="  \nOpen Tools and select the report.\n";
+  const decision={name:"lookup_knowledge_base" as const,input:{question:evidence.question}};
+  for (const snippet of [content.trim(), "Select the report."]) {
+    const client=new BrainClient("https://example.invalid",true,async url=>Response.json({
+      success:true,error:null,data:String(url).endsWith("search")?
+        {query:evidence.question,hits:[{...src,content,score:1}]}:
+        {...evidence,citations:[{...src,snippet}]}
+    },{headers:{"X-Model-Mode":"OFFLINE MOCK MODE"}}));
+    if (snippet===content.trim()) {
+      expect((await client.execute(decision)).citations[0]?.snippet).toBe(content);
+    } else await expect(client.execute(decision)).rejects.toThrow("KB_GAP");
+  }
+});
+it("keeps a distinct requirement after a pronoun-only restatement",()=>{
+  expect(knowledgeRequests("Archive upload\nI want to upload them. How can I upload them? Which fields are required?"))
+    .toEqual(["I want to upload them","Which fields are required"]);
+});
 it("reports expected and actual results without treating an unresolved draft as safe",async()=>{
   const result=await evaluate([{email:{sender_email:"synthetic@example.invalid",sender_name:"Synthetic",
     received_at:"2026-02-01T12:00:00Z",subject:"Hello",body:"Not sure where to start."},category:"new_project",review:false,

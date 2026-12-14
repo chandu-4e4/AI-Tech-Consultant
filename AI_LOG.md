@@ -2,7 +2,7 @@
 
 ## 1. AI tools used
 
-I used Antigravity for the specification and initial implementation. When its quota ran out, I continued in Codex. I reported receiving permission from Business Labs to switch tools. That permission has not been independently verified.
+I used Antigravity for the specification and initial implementation. The Antigravity backup ends with a recorded quota-exhaustion error. I continued in Codex. I reported receiving permission from Business Labs to switch tools. That permission has not been independently verified.
 
 ## 2. Five useful prompts
 
@@ -20,8 +20,8 @@ During manual testing, I challenged Task 3’s incorrect currency and pending-ra
 
 ## 4. Human verification
 
-I ran independent PowerShell checks, tested browser workflows and reviewed evaluation failures before approving subsequent phases or requesting corrections. Across the three tasks, **263 automated tests passed independently** (44, 181 and 38). Offline results cannot establish live Claude performance.
+I ran independent PowerShell checks, tested browser workflows and reviewed evaluation failures before approving subsequent phases or requesting corrections. The latest respective runs passed **274 automated tests** (53, 183 and 38). All three apps launched through `run.py` and returned HTTP 200 on their health endpoints. Live Claude evaluation and model comparison remain pending.
 
 ## 5. Conversation history
 
-The available Codex thread documents my requests and corrections. Git records milestones through grounded drafting. The original Antigravity conversation was unavailable for review. Complete exports from both tools still need to be collected or verified for submission.
+The Antigravity export accounts for 204 recorded steps through the quota error. Codex rollouts document later work. The evidence audit identified a handoff gap, truncated tool output and compacted context. The submission manifest records which files passed the targeted privacy review and which should be withheld.

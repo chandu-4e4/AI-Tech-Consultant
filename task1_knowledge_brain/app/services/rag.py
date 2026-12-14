@@ -9,7 +9,7 @@ import aiosqlite
 
 from app.config import Settings
 from app.db.database import utc_now_iso
-from app.db.vector_store import HybridVectorStore, evidence_terms
+from app.db.vector_store import HybridVectorStore, action_support, supports_request, topic_terms
 from app.models.schemas import (
     ArticleSummary,
     AskRequest,
@@ -27,12 +27,12 @@ from app.services.prompt_loader import load_prompt
 
 
 def _lexical_overlap(query: str, hits: list[SearchHit]) -> float:
-    q_tokens = {t for t in re.findall(r"[a-z0-9]{3,}", query.lower())}
+    q_tokens = topic_terms(query)
     if not q_tokens or not hits:
         return 0.0
     best = 0.0
     for h in hits[:3]:
-        h_tokens = {t for t in re.findall(r"[a-z0-9]{3,}", f"{h.title} {h.content}".lower())}
+        h_tokens = topic_terms(h.content)
         overlap = len(q_tokens & h_tokens) / len(q_tokens)
         if overlap > best:
             best = overlap
@@ -41,17 +41,66 @@ def _lexical_overlap(query: str, hits: list[SearchHit]) -> float:
 
 def _strong_evidence(question: str, cited: list[SearchHit], ranked: list[SearchHit]) -> bool:
     """Reserve HIGH for broad support in the cited body and a clear source lead."""
-    terms = evidence_terms(question)
+    terms = topic_terms(question)
     if not terms or not cited:
         return False
     lead = cited[0]
-    if len(terms & evidence_terms(lead.content)) / len(terms) < 0.8:
+    if not terms <= topic_terms(lead.content):
         return False
     source = lead.article_id or lead.chunk_id
     return not any(
         (hit.article_id or hit.chunk_id) != source and hit.score >= lead.score * 0.90
         for hit in ranked
     )
+
+
+def _supports(question: str, hit: SearchHit) -> bool:
+    body = hit.content
+    if hit.source_kind == "IMAGE_CAPTION" and body.startswith("[Screenshot in "):
+        body = body.partition("\n")[2]
+    return supports_request(question, "" if hit.source_kind == "IMAGE_CAPTION" else hit.title, body)
+
+
+def _source_excerpt(question: str, markdown: str, chunk: str) -> tuple[int, str]:
+    """Select complete source sections; prefer instructions over introductions."""
+    sections = re.split(r"(?m)(?=^#{2,6}\s)", markdown)
+    terms = topic_terms(question)
+    candidates: list[tuple[tuple[int, int], str]] = []
+    for section in sections:
+        blocks = [part.strip() for part in re.split(r"\n\s*\n", section) if part.strip()]
+        blocks = [part for part in blocks if not part.startswith(("# ", "Link: "))]
+        if not blocks:
+            continue
+        heading = blocks[0] if blocks[0].startswith("#") else ""
+        # Keep the excerpt tied to the retrieved chunk. Prefer whole sections
+        # and retain adjacent documented steps when the chunk overlaps them.
+        shared = any(block in chunk for block in blocks)
+        excerpt = "\n\n".join(blocks)
+        coverage = len(terms & topic_terms(excerpt))
+        if not shared or not coverage:
+            continue
+        if len(excerpt) > 1800:
+            # Long sections can mix prerequisites, procedures and troubleshooting.
+            # Keep only complete blocks from this chunk in the partial excerpt.
+            indices = [index for index, block in enumerate(blocks) if block in chunk]
+            retained: list[str] = []
+            for position, index in enumerate(indices):
+                if position and index != indices[position - 1] + 1:
+                    retained.append("[…]")
+                retained.append(blocks[index])
+            excerpt = "\n\n".join(retained)
+        if excerpt and len(excerpt) <= 1800:
+            steps = re.findall(r"(?m)^(?:[-*]|\d+[.)])\s+.+$", excerpt)
+            direct_action = action_support(question, excerpt)
+            procedure_rank = 2 if steps and (
+                (heading in excerpt and action_support(question, heading))
+                or any(action_support(question, step) for step in steps)
+            ) else int(direct_action)
+            candidates.append(((procedure_rank, coverage), excerpt))
+    if not candidates:
+        return 0, ""
+    rank, excerpt = max(candidates, key=lambda item: item[0])
+    return rank[0], excerpt
 
 
 class RagService:
@@ -214,10 +263,11 @@ class RagService:
             top_k=max(2, payload.top_k),
             category=payload.category,
         )
+        hits = [hit for hit in hits if _supports(payload.question, hit)]
 
         # Optional query expansion when initial hits look sparse
         overlap = _lexical_overlap(payload.question, hits)
-        if not hits or overlap < threshold:
+        if not self._settings.offline_mock_mode and (not hits or overlap < threshold):
             rewrite_prompt = load_prompt("query_rewrite", "v1")
             rw_res = await self._router.complete_structured(
                 conn,
@@ -228,7 +278,6 @@ class RagService:
                 prompt_id=rewrite_prompt.prompt_id,
                 prompt_version=rewrite_prompt.version,
                 tier=rewrite_prompt.model_tier,
-                offline_builder=lambda: QueryRewriteOutput(queries=[payload.question]),
                 max_tokens=200,
             )
             seen_ids = {h.chunk_id for h in hits}
@@ -236,7 +285,7 @@ class RagService:
                 for extra_hit in await self._vector_store.search(
                     conn, query=alt_q, top_k=payload.top_k, category=payload.category
                 ):
-                    if extra_hit.chunk_id not in seen_ids:
+                    if extra_hit.chunk_id not in seen_ids and _supports(payload.question, extra_hit):
                         hits.append(extra_hit)
                         seen_ids.add(extra_hit.chunk_id)
             hits.sort(key=lambda h: h.score, reverse=True)
@@ -264,7 +313,7 @@ class RagService:
                 ),
                 citations=[],
                 escalation_task_id=task_id,
-                missing_info_note="No matching active articles, screenshots, or expert entries exceeded confidence threshold.",
+                missing_info_note="No active passage sufficiently supported the requested topic and capability.",
                 model_used=self._router.resolve_model("balanced", payload.model_override),
                 prompt_version="rag_answer:v1",
             )
@@ -290,14 +339,45 @@ class RagService:
             f"<context_chunks>\n" + "\n".join(context_lines) + "\n</context_chunks>"
         )
 
+        excerpts: dict[str, tuple[int, str]] = {}
+        if self._settings.offline_mock_mode:
+            for hit in hits:
+                markdown = hit.content
+                if hit.article_id and hit.source_kind == "ARTICLE_TEXT":
+                    cur = await conn.execute(
+                        "SELECT clean_markdown FROM articles WHERE id=? AND status='ACTIVE'",
+                        (hit.article_id,),
+                    )
+                    article = await cur.fetchone()
+                    if article:
+                        markdown = article["clean_markdown"]
+                excerpt = _source_excerpt(payload.question, markdown, hit.content)
+                if excerpt[1]:
+                    excerpts[hit.chunk_id] = excerpt
+
         def _offline_rag() -> RagSynthesisOutput:
-            top = hits[0]
+            lead = hits[0]
+            same_article = [hit for hit in hits if hit.chunk_id in excerpts and
+                            (hit.chunk_id == lead.chunk_id or
+                             (lead.article_id and hit.article_id == lead.article_id))]
+            top = max(same_article, key=lambda hit: excerpts[hit.chunk_id][0], default=None)
+            if top is None or excerpts[top.chunk_id][0] < 2:
+                # A closely ranked source can provide actual steps where the
+                # lead source only describes the capability.
+                top = next((hit for hit in hits if hit.chunk_id in excerpts
+                            and excerpts[hit.chunk_id][0] == 2), top)
+            if top is None:
+                return RagSynthesisOutput(
+                    answered=False, confidence="UNKNOWN", cited_chunk_ids=[],
+                    answer="I found related material, but could not select a complete evidence excerpt.",
+                    missing_info_note="The retrieved text did not contain a complete relevant passage.",
+                )
             return RagSynthesisOutput(
                 answered=True,
                 confidence="HIGH" if _strong_evidence(payload.question, [top], ranked) else "MEDIUM",
-                answer=f"Based on '{top.title}': {top.content[:400]}",
+                answer=f"Offline mock · Evidence excerpt from '{top.title}'\n\n{excerpts[top.chunk_id][1]}",
                 cited_chunk_ids=[top.chunk_id],
-                missing_info_note="",
+                missing_info_note="This excerpt may omit prerequisites or steps. Check the full source before acting.",
             )
 
         call_res = await self._router.complete_structured(
@@ -315,7 +395,7 @@ class RagService:
         )
         synth: RagSynthesisOutput = call_res.parsed
 
-        cited_hits = [h for h in hits if h.chunk_id in synth.cited_chunk_ids]
+        cited_hits = [h for h in hits if h.chunk_id in synth.cited_chunk_ids and _supports(payload.question, h)]
         if set(synth.cited_chunk_ids) - {h.chunk_id for h in cited_hits}:
             cited_hits = []
         if not cited_hits and synth.answered:
@@ -357,7 +437,7 @@ class RagService:
                 url=h.url,
                 category=h.category,
                 folder=h.folder,
-                snippet=h.content[:280],
+                snippet=h.content,
                 image_urls=h.image_urls,
                 image_captions=[cap for url in h.image_urls for cap in cap_map.get(f"{h.article_id}:{url}", [])],
             )

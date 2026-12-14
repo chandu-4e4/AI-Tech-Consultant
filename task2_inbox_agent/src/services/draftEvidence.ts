@@ -1,4 +1,4 @@
-import { BrainClient } from "@/lib/kbClient";
+import { BrainClient, citedHit } from "@/lib/kbClient";
 import { Review } from "@/lib/claudeRouter";
 import type { Settings } from "@/lib/config";
 import type { DraftMeta } from "@/schemas/draft";
@@ -92,8 +92,7 @@ export async function verifyEvidence(parts: string[], triage: TriageResult, conf
         const search = await client.search(evidence.question);
         if (search.query !== evidence.question) throw new Review("KB_INVALID_RESPONSE");
         for (const source of evidence.citations) {
-          const hit = search.hits.find(h => h.chunk_id === source.chunk_id && h.article_id === source.article_id &&
-            h.url === source.url && h.title===source.title && h.content.startsWith(source.snippet));
+          const hit = citedHit(source, search.hits);
           if (!hit) continue;
           const found = passage(requirement, evidence, source, hit.content);
           if (found) { citations.push(found); break; }

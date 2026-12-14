@@ -1,5 +1,5 @@
 import { passage } from "./draftEvidence";
-import { knowledgeRequests, riskReasons, supported } from "./requirements";
+import { isRequiredFieldRequest, knowledgeQuery, knowledgeRequests, riskReasons, supported } from "./requirements";
 import { recordCalls } from "./telemetry";
 import { randomUUID } from "node:crypto";
 import { and, asc, count, eq, gt, isNull, lte, or } from "drizzle-orm";
@@ -86,9 +86,11 @@ export async function processEmail(id: string, db = inbox(), config: Settings = 
       // Two tool rounds keep worst-case retry time below the processing lease.
       for (const [i, item] of coverage.slice(0, 2).entries()) {
         const context = [text.split("\n")[0], i ? parts[0]?.slice(0, 130) : ""].filter(Boolean).join(" ");
-        const query = parts.length === 1
-          ? (config.OFFLINE_MOCK_MODE ? text : c.customer_intent)
-          : item.requirement.slice(0, 650) + " " + context;
+        const subject = text.split("\n")[0]?.trim() ?? "";
+        const query = config.OFFLINE_MOCK_MODE
+          ? (parts.length === 1 && /^\w+$/.test(subject) ? text
+            : knowledgeQuery(item.requirement.slice(0, 650), subject, i ? parts[0] : undefined))
+          : parts.length === 1 ? c.customer_intent : item.requirement.slice(0, 650) + " " + context;
         try {
           const lookup=async (question:string)=>{
             const decision = await router.choose(question.replace(/\s+/g, " ").trim().slice(0, 1000));
@@ -109,13 +111,13 @@ export async function processEmail(id: string, db = inbox(), config: Settings = 
           const {ready,evidence}=await lookup(query);
           // One offline refinement via the subject, article title or same-article
           // limitation heading. Validate again against the original requirement.
-          const subject=text.split("\n")[0]?.trim();
           const cited=evidence.citations[0]?.title;
           const tokens=(s:string)=>s.toLowerCase().match(/\b\w{4,}\b/g)??[];
           const subjectFocused=subject && tokens(subject).length>=2 && cited &&
             !tokens(subject).some(w=>cited.toLowerCase().includes(w.replace(/s$/,"")));
           const title=client.refinement ?? (subjectFocused ? subject : cited);
           if(config.OFFLINE_MOCK_MODE && parts.length===1 && !ready && title &&
+            !reasons.includes("FINANCIAL_RISK") && !isRequiredFieldRequest(item.requirement) &&
             title!==query && /^[\p{L}\p{N} »&'().,–-]{5,160}$/u.test(title) && !unsafeContent(title) &&
             title.toLowerCase().split(/\W+/).some(w=>w.length>3 && text.toLowerCase().includes(w))) {
             await lookup(title);

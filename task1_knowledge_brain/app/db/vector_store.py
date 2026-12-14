@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Literal, Protocol, Sequence
 import aiosqlite
 import numpy as np
@@ -118,7 +119,7 @@ def deserialize_vector(blob: bytes) -> NDArray[np.float32]:
 
 
 def _fts_query(raw_query: str) -> str:
-    tokens = re.findall(r"[a-zA-Z0-9]{2,}", raw_query)
+    tokens = sorted(evidence_terms(raw_query))
     if not tokens:
         return ""
     return " OR ".join(f'"{t}"' for t in tokens[:12])
@@ -146,6 +147,74 @@ def evidence_terms(text: str) -> set[str]:
     terms = {w.removesuffix("s") if len(w) > 4 else w
              for w in re.findall(r"\w{2,}", text.lower()) if w not in stop}
     return terms or set(re.findall(r"\w{3,}", text.lower()))
+
+
+# Normalize common product-documentation paraphrases without expanding generic
+# words such as "account" into a capability.
+_MAILBOX = re.compile(r"\b(?:e[- ]?mail|mail)\s+accounts?\b|\bmailbox(?:es)?\b", re.I)
+_ACTION_GROUPS = (
+    r"create|creat(?:e|es|ed|ing|ion)|add(?:s|ed|ing)?|set\s*up|provision",
+    r"connect(?:s|ed|ing|ion)?|integrat(?:e|es|ed|ing|ion)|link(?:s|ed|ing)?",
+    r"import(?:s|ed|ing)?|upload(?:s|ed|ing)?",
+    r"export(?:s|ed|ing)?|download(?:s|ed|ing)?",
+    r"configure|configuring|enable|activate|set\s*up",
+)
+_ACTION = re.compile(r"\b(?:" + "|".join(_ACTION_GROUPS) + r")\b", re.I)
+_GLUE = set(("i my me please show tell new existing own need want setup steps step procedure instructions "
+             "information brilliant directories directorie website site support help connect create "
+             "integrate link import upload export download account platform live enabled enable "
+             "open go find manage explain guide native built directly name them these those").split())
+
+
+@lru_cache(maxsize=20000)
+def topic_terms(text: str) -> frozenset[str]:
+    text = re.sub(r"\bCSS styles?\b", "CSS", _MAILBOX.sub("mailbox", text), flags=re.I)
+    return frozenset(evidence_terms(text) - _GLUE)
+
+
+@lru_cache(maxsize=256)
+def requested_object(query: str) -> frozenset[str]:
+    """Isolate the object of a procedural request before destination/context."""
+    action = _ACTION.search(query)
+    if not action or "screenshot" in query.lower():
+        return frozenset()
+    phrase = re.split(r"\b(?:to|on|in|for|via|using|as|from|with)\b|[?.!,]",
+                      query[action.end():], maxsplit=1, flags=re.I)[0]
+    phrase = re.sub(r"\b(?:globally|nightly|daily|weekly|monthly)\b", "", phrase, flags=re.I)
+    return topic_terms(phrase) - {"automated", "renewal"}
+
+
+def supports_request(query: str, title: str, body: str) -> bool:
+    terms = topic_terms(query)
+    body_terms = topic_terms(body)
+    support = terms & (body_terms | topic_terms(title))
+    required = requested_object(query)
+    # Require body evidence as well as coverage of the object. A title can
+    # supply an object qualifier when the body names the same capability.
+    return bool(terms & body_terms and required <= support and
+                support and len(support) / len(terms) >= 0.4)
+
+
+def action_support(query: str, text: str) -> bool:
+    """Find an action applied to the requested object in a local text span."""
+    request = _ACTION.search(query)
+    target = requested_object(query)
+    if not request or not target:
+        return False
+    for group in _ACTION_GROUPS:
+        if not re.fullmatch(group, request[0], re.I):
+            continue
+        for action in re.finditer(r"\b(?:" + group + r")\b", text, re.I):
+            if action.start() and re.search(
+                r"\b(?:when|after|before|already|used|by)\s*$",
+                text[max(0, action.start()-24):action.start()], re.I,
+            ):
+                continue
+            span = re.split(r"[.!?;\n]|\b(?:to|for|before|after)\b",
+                            text[action.end():action.end()+100], maxsplit=1, flags=re.I)[0]
+            if target <= topic_terms(" ".join(span.split()[:9])):
+                return True
+    return False
 
 
 _SETUP = re.compile(r"\b(?:set\s*up|configure|enable|activate|configuration)\b", re.I)
@@ -365,10 +434,12 @@ class HybridVectorStore:
                     fts_ranks[cid] = rank_idx
                     rank_idx += 1
 
-        terms = evidence_terms(query)
+        terms = topic_terms(query)
         if not terms:
             return []
         setup_query = bool(_SETUP.search(query))
+        setup_terms = evidence_terms(query) if setup_query else set()
+        target = requested_object(query)
         rrf_k = 60.0
         fused: list[tuple[str, float]] = []
         for cid, info in candidates.items():
@@ -382,10 +453,11 @@ class HybridVectorStore:
             body = info.content
             if info.source_kind == "IMAGE_CAPTION" and body.startswith("[Screenshot in "):
                 body = body.partition("\n")[2]
-            matched = terms & evidence_terms(body)
-            title_match = terms & evidence_terms(info.title)
+            matched = terms & topic_terms(body)
+            title_match = terms & topic_terms(info.title)
             support = matched if info.source_kind == "IMAGE_CAPTION" else matched | title_match
             coverage = len(support) / len(terms)
+            title = "" if info.source_kind == "IMAGE_CAPTION" else info.title
             if coverage < 0.4 or not support:
                 continue
             blended += coverage * 0.10 + len(matched) / len(terms) * 0.04
@@ -395,7 +467,13 @@ class HybridVectorStore:
                 blended += 0.04
             if setup_query:
                 # Direct action-object matches carry the same weight as topic coverage.
-                blended += 0.10 * setup_support(body, terms)
+                blended += 0.10 * setup_support(body, setup_terms)
+            if target and target <= support:
+                headings = "\n".join(line.lstrip("# ") for line in body.splitlines() if line.startswith("#"))
+                if action_support(query, title) or action_support(query, headings):
+                    blended += 0.16
+                elif not setup_query and action_support(query, body):
+                    blended += 0.03
             fused.append((cid, blended))
 
         fused.sort(key=lambda item: item[1], reverse=True)

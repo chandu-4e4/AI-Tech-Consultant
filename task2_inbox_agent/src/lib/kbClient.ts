@@ -2,6 +2,17 @@ import { z } from "zod";
 import { askData, searchData, type Decision, type Evidence } from "@/schemas/triage";
 import { Review } from "./claudeRouter";
 
+type SearchHit = z.infer<typeof searchData>["hits"][number];
+type Citation = Evidence["citations"][number];
+
+export function citedHit(source: Citation, hits: SearchHit[]) {
+  // The citation schema trims its snippet. Crawl chunks can start with
+  // whitespace at an overlap boundary, so compare the normalized prefix.
+  return hits.find(hit => hit.chunk_id === source.chunk_id && hit.article_id === source.article_id &&
+    hit.url === source.url && hit.title === source.title && hit.source_kind === source.source_kind &&
+    hit.content.trimStart().startsWith(source.snippet.trim()));
+}
+
 const health = z.object({
   success: z.literal(true),
   data: z.object({
@@ -101,8 +112,7 @@ export class BrainClient {
       ["UNKNOWN","LOW"].includes(response.confidence) ? "LOW_EVIDENCE_CONFIDENCE" : undefined;
     if(this.failureReason) throw new Review("KB_GAP");
     if(name==="lookup_knowledge_base" && this.offline && response.citations.some(source=>
-        !hits.some(hit=>hit.chunk_id===source.chunk_id && hit.article_id===source.article_id &&
-          hit.url===source.url && hit.title===source.title && hit.content.startsWith(source.snippet)))){
+        !citedHit(source,hits))){
       this.failureReason="CITATION_MISMATCH";
       throw new Review("KB_GAP");
     }
@@ -114,10 +124,9 @@ export class BrainClient {
         .find(s=>/\b(?:not supported|unavailable|discontinued|no longer available)\b/i.test(s));
     }
     const citations = response.citations.map(source => {
-      const match = hits.find(h => h.chunk_id === source.chunk_id && h.article_id === source.article_id &&
-        h.url===source.url && h.title===source.title);
+      const match = citedHit(source,hits);
       // Expand only a verified prefix of the same cited chunk returned by Task 1.
-      return match?.content.startsWith(source.snippet) ? { ...source, snippet: match.content } : source;
+      return match ? { ...source, snippet: match.content } : source;
     });
     return { ...response, citations, tool: name };
   }
