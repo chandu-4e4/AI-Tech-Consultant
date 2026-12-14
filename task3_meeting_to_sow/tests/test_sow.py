@@ -239,11 +239,14 @@ def test_effort_drivers(client:TestClient) -> None:
 
 @pytest.mark.parametrize("scenario",["verified","title_only","wrong_format","unsupported","unmatched_prefix"])
 def test_import_workflow(tmp_path:Path,scenario:str) -> None:
+    quote="We need to import existing members using a CSV file"
+    queries:list[str]=[]
+
     def fixture(req:httpx.Request) -> httpx.Response:
         res=brain(req)
         obj=res.json()
         data=obj["data"]
-        assert data.get("query",data.get("question"))=="import members CSV"
+        queries.append(data.get("query",data.get("question")))
         title="How To Import Members Via CSV File"
         text="# "+title+"\n\n"
         text+={"title_only":"Open templates to view documentation.","wrong_format":"Choose XML to import members.",
@@ -254,11 +257,12 @@ def test_import_workflow(tmp_path:Path,scenario:str) -> None:
             data["citations"][0].update(title=title,snippet="Wrong" if scenario=="unmatched_prefix" else text[:24])
         return httpx.Response(200,json=obj,headers={"X-Model-Mode":OFF})
     with TestClient(create_app(config(tmp_path),httpx.MockTransport(fixture))) as c:
-        _,v=initial(c,"Client: We need to import existing members using a CSV file")
+        _,v=initial(c,"Client: "+quote)
         r=c.get(v+"/requirements").json()["data"][0]
         assert r["fit"]==("NATIVE_SETTING" if scenario=="verified" else "NEEDS_CLARIFICATION")
         assert bool(r["evidence"])==(scenario=="verified")
         assert r["quote"].startswith("We need to import existing")
+        assert queries==["import members CSV"]*2+([quote]*2 if scenario!="verified" else [])
 
 def follow(client:TestClient,before:str,after:str) -> tuple[dict[str,Any],dict[str,Any]]:
     p,v=initial(client,before)
@@ -300,6 +304,33 @@ def test_no_free_extension(client:TestClient) -> None:
     change=new["changes"][0]
     assert change["kind"]=="MODIFIED" and change["requires_estimation"] and change["additional_cost"] is None
     assert new["likely"]==old["likely"] and "Estimation pending" in new["proposal"]
+
+@pytest.mark.parametrize("before,after",[
+    ("We would like the project completed within four weeks.","Extend the project timeline to six weeks."),
+    ("Please deliver the project within 20 days.","Move the project completion window to 30 days."),
+])
+def test_followup_replaces_timeline_without_hours(client:TestClient,before:str,after:str) -> None:
+    old,new=follow(client,"Client: Enable search filters.\nClient: "+before,"Client: "+after)
+    assert [r["quote"] for r in old["requirements"] if r["kind"]=="CONSTRAINT"]==[before]
+    assert [r["quote"] for r in new["requirements"] if r["kind"]=="CONSTRAINT"]==[after]
+    change=next(c for c in new["changes"] if c["after"]==after)
+    assert (change["kind"],change["before"],change["delta"],change["quoted_hours"])==("MODIFIED",before,0,0)
+    assert new["tasks"]==old["tasks"] and new["likely"]==old["likely"]
+
+@pytest.mark.parametrize("wording",[
+    "Please quote Android and iOS mobile apps separately; do not include them in the approved scope.",
+    "Keep the partner portal out of this release. Provide a separate estimate for it.",
+])
+def test_separate_quote_exclusion_never_becomes_a_task(client:TestClient,wording:str) -> None:
+    old,new=follow(client,"Enable search filters.","Client: "+wording)
+    rows=[r for r in new["requirements"] if r["quote"]==wording]
+    assert len(rows)==1 and rows[0]["kind"]=="EXCLUSION" and rows[0]["evidence"]==[]
+    change=next(c for c in new["changes"] if c["source_id"]==rows[0]["id"])
+    assert change["kind"]=="OUT_OF_SCOPE_EXTRA_QUOTE" and change["requires_estimation"]
+    assert change["additional_cost"] is None and change["delta"]==change["quoted_hours"]==0
+    assert new["tasks"]==old["tasks"] and new["additional"]==0
+    assert new["implementation_hours"]==old["implementation_hours"]
+    assert new["discovery_hours"]==old["discovery_hours"]
 
 def test_ambiguous_removal_does_not_erase_work(client:TestClient) -> None:
     old,new=follow(client,"Add a sales report for managers.\nAdd a sales report for partners.","Remove the sales report.")

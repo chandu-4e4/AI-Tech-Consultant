@@ -55,7 +55,7 @@ Prior manual checks covered editing and approving a reply, approving a proposed 
 
 ## 4. Task 3 — Meeting to Scope of Work
 
-**38 automated tests and mypy passed in prior verification.** The final saved evaluation passed **92/92 applicable checks across 20 synthetic cases**, with **52.45 ms mean latency** and **$0 API expenditure**. It used mocked Task 1 responses. See [the saved synthetic report](task3_meeting_to_sow/evals/synthetic_results.json).
+**45 automated tests and mypy passed.** The final saved evaluation passed **92/92 applicable checks across 20 synthetic cases**, with **49.15 ms mean latency** and **$0 API expenditure**. It used mocked Task 1 responses. See [the saved synthetic report](task3_meeting_to_sow/evals/synthetic_results.json).
 
 | Check | Passed |
 |---|---:|
@@ -71,13 +71,15 @@ Synthetic knowledge responses make source checks repeatable. Evidence presence a
 
 Regression tests cover explicit INR and USD rates without conversion, same-currency budget comparisons and separate change orders. Approved scope stays immutable. Gross additions and removals determine net effort. Additional quotations cover priced additions or extensions, with unresolved work awaiting estimation and changes requiring approval.
 
+In the connected UI check, CSV import stayed unchanged and verified, analytics was removed, and the timeline changed to six weeks. Mobile apps were excluded with a separate quote pending. SMS added five discovery hours and zero implementation hours. The revised estimate was 13 hours at INR 13,000, with zero net hours added. Approved Version 1 was preserved. Version 2 remained review-pending with export locked.
+
 ## 5. Model comparison and cost analysis
 
 Haiku is configured for query rewriting, triage and meeting discovery. Sonnet handles synthesis, vision, drafts, learning extraction and selected scope decisions. These choices remain provisional. The required 20–30 live evaluations per model decision are pending. Live quality, latency, token use and costs remain unevaluated. Offline spending was zero. Live calls could incur charges.
 
 ## 6. Reliability and failure testing
 
-The latest respective suites passed **274 automated tests** (53 + 183 + 38). All three apps started through `run.py` and returned HTTP 200 from their health endpoints. Prior failure tests confirmed that unavailable Task 1 service, missing evidence and unsupported citations trigger review or clarification. Duplicate ingestion was blocked. Financial requests and prompt injection could not bypass review. Unapproved exports stayed locked, and follow-up changes preserved approved versions.
+The latest respective suites passed **281 automated tests** (53 + 183 + 45). All three apps started through `run.py` and returned HTTP 200 from their health endpoints. Prior failure tests confirmed that unavailable Task 1 service, missing evidence and unsupported citations trigger review or clarification. Duplicate ingestion was blocked. Financial requests and prompt injection could not bypass review. Unapproved exports stayed locked, and follow-up changes preserved approved versions.
 
 ## 7. Limitations and next evaluation steps
 

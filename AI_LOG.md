@@ -20,8 +20,8 @@ During manual testing, I challenged Task 3’s incorrect currency and pending-ra
 
 ## 4. Human verification
 
-I ran independent PowerShell checks, tested browser workflows and reviewed evaluation failures before approving subsequent phases or requesting corrections. The latest respective runs passed **274 automated tests** (53, 183 and 38). All three apps launched through `run.py` and returned HTTP 200 on their health endpoints. Live Claude evaluation and model comparison remain pending.
+I ran independent PowerShell checks, tested browser workflows and reviewed evaluation failures before approving subsequent phases or requesting corrections. The latest respective runs passed **281 automated tests** (53, 183 and 45). All three apps launched through `run.py` and returned HTTP 200 on their health endpoints. Live Claude evaluation and model comparison remain pending.
 
 ## 5. Conversation history
 
-The Antigravity export accounts for 204 recorded steps through the quota error. Codex rollouts document later work. The evidence audit identified a handoff gap, truncated tool output and compacted context. The submission manifest records which files passed the targeted privacy review and which should be withheld.
+The Antigravity export accounts for 204 recorded steps through the quota error. Codex rollouts document later work. The commit history spans three days. The evidence audit identified a handoff gap, truncated tool output and compacted context. The submission manifest records which files passed the targeted privacy review and which should be withheld.

@@ -51,6 +51,10 @@ From this directory with OFFLINE_MOCK_MODE=true:
 git diff --check
 ```
 
+45 automated tests passed. The offline synthetic evaluation passed 92/92 applicable checks across 20 cases at 49.15 ms mean latency and $0 API cost. Three genuine recorded meetings and live Claude comparisons remain pending.
+
+In the connected UI check, CSV import stayed unchanged and verified, analytics was removed, and the timeline changed to six weeks. Mobile apps were excluded with a separate quote pending. SMS added five discovery hours and zero implementation hours. The revised estimate was 13 hours at INR 13,000, with zero net hours added. Approved Version 1 was preserved. Version 2 remained review-pending with export locked.
+
 The HTTP test launches a real isolated Task 1 server on a free loopback port. Synthetic probes use controlled HTTP fixtures. Neither requires a paid key. The evaluator approves only disposable evaluation versions to test the export gate.
 
 Copy evals/meetings.json to a private file in data/transcripts. Populate its array with your three actual recordings in order. Each entry needs project (stable label), meeting (meeting_title, meeting_date YYYY-MM-DD, raw_text, is_followup, optional participants, recording_reference and duration_minutes). Use the same project label for meetings one and two and set is_followup=true on the second. Use another label for the third. Optional expected fields per entry:

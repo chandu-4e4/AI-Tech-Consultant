@@ -65,7 +65,7 @@ Six agents exchange validated records. Each handoff preserves enough detail for 
 2. **ConsultantDiscoveryAgent** turns segments into quoted requirements, objectives, constraints, assumptions, exclusions and questions. It separates consultant dialogue and administrative work from billable tasks.
 3. **KBFitCheckerAgent** checks requirements through Task 1. A high-confidence answer must match search evidence. The result distinguishes native configuration, configuration plus minor work, custom code and unresolved capability. Missing evidence does not establish a need for custom code.
 4. **DeveloperEstimatorAgent** applies configured base hours, dependency and complexity adjustments, and QA effort. It returns minimum, likely and maximum hours. Unknown capabilities receive discovery estimates only.
-5. **ScopeDiffAgent** runs on follow-ups before proposal writing. It compares requests with the latest approved scope, carries omitted items forward and flags uncertain changes. Gross additions minus removed hours must equal the net change. The extra quotation excludes absorbed work and unpriced extensions. Removals do not automatically authorize credits.
+5. **ScopeDiffAgent** runs on follow-ups before proposal writing. It compares requests with the latest approved scope, carries omitted items forward and flags uncertain changes. Gross additions minus removed hours must equal the net change. Explicit schedule changes replace the active constraint without adding hours. Work excluded for separate quotation stays outside the main estimate. The extra quotation excludes absorbed work and unpriced extensions. Removals do not automatically authorize credits.
 6. **ProposalWriterAgent** assembles the scope, tasks, estimates, risks and next steps. Python calculates costs using the project’s USD or INR rate. Legacy USD rates retain their meaning. Budget comparisons require matching currencies.
 
 Each change order starts in review. Amendments and undo create new versions. Approved snapshots remain intact. HTML export returns HTTP 403 until a reviewer explicitly approves that version.
@@ -90,7 +90,7 @@ The implementation differs from the specification in several places. Task 2 has 
 
 ## 9. Verified results and current limitations
 
-The latest respective runs passed **274 automated tests** across Task 1 (53), Task 2 (183) and Task 3 (38, prior verification). All three applications started through `run.py` and returned HTTP 200 from their health endpoints.
+The latest respective runs passed **281 automated tests** across Task 1 (53), Task 2 (183) and Task 3 (45). All three applications started through `run.py` and returned HTTP 200 from their health endpoints.
 
 Task 1’s full crawl processed 1,560 articles with zero failures. Incremental sync processed 1,560 with zero failures, additions or updates, and removed 10 obsolete navigation entries. There are 1,560 active articles. Robots restrictions were respected. Genuine screenshot understanding remains unverified.
 
@@ -104,7 +104,7 @@ The Task 2 baseline and final connected runs cover the same 50 emails in offline
 
 Better classification brought six more questions into retrieval. Eight cases received extra review and zero required reviews were missed. The evaluator counts unresolved requirements as needing review, even when a draft exists.
 
-Task 3 passed 92/92 applicable checks across 20 synthetic cases using mocked Task 1 responses. The mean was 52.45 ms and API cost was $0. The three genuine recorded meetings and transcript evaluation remain pending, as do live Claude evaluation and model comparison. See [the synthetic report](task3_meeting_to_sow/evals/synthetic_results.json).
+Task 3 passed 92/92 applicable checks across 20 synthetic cases using mocked Task 1 responses. The mean was 49.15 ms and API cost was $0. The three genuine recorded meetings and transcript evaluation remain pending, as do live Claude evaluation and model comparison. See [the synthetic report](task3_meeting_to_sow/evals/synthetic_results.json).
 
 ## 10. Future improvements
 

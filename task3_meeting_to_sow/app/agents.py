@@ -40,6 +40,46 @@ ADMIN=re.compile(
     r"|\b(?:we(?:'ll| will)|i(?:'ll| will)) (?:check|review|follow up|confirm|discuss|investigate|look into|send you)\b",re.I)
 
 CONSULTANT=re.compile(r"\b(consultant|interviewer|facilitator|advisor|project manager)\b",re.I)
+EXCLUDE=re.compile(
+    r"\b(?:out[ -]of[ -]scope|not (?:included|needed|required|in scope)|outside (?:the )?scope|"
+    r"excluded|exclude|defer(?:red)?|later phase|future phase|do not need|don't need|won't include|"
+    r"(?:do not|don't|never) include|leave .{1,70}? out of|keep .{1,70}? out of)\b",re.I)
+SEPARATE_QUOTE=re.compile(
+    r"\b(?:separate(?:ly)?|standalone|independent)\b.{0,120}\b(?:quotation|quote|estimate|pricing)\b"
+    r"|\b(?:quotation|quote|estimate|price|pricing)\b.{0,140}\b(?:separate(?:ly)?|standalone|independent)\b",re.I)
+SCHEDULE=re.compile(
+    r"\b(?:launch|timeline|deadline|time frame|timeframe|go[ -]live|delivery date|target date|"
+    r"completion (?:date|window|target)|project schedule)\b"
+    r"|\b(?:launch(?:ed|ing)?|deliver(?:ed|y)?|complet(?:e|ed|ion)|ready|release|rollout|finish(?:ed)?)\b"
+    r".{0,45}\b(?:by|before|within|in|on|next|this|no later than)\b",re.I)
+SCHEDULE_CHANGE=re.compile(r"\b(?:move|push|shift|reschedule|shorten|bring forward)\b",re.I)
+SCOPE_BOUNDARY=re.compile(
+    r"\b(?:out[ -]of[ -]scope|outside (?:the )?scope|"
+    r"(?:scope|baseline|project|release|delivery|phase|sow))\b",re.I)
+
+
+def separate_scope_quote(text:str) -> bool:
+    exclusion=EXCLUDE.search(text)
+    return bool(SEPARATE_QUOTE.search(text) and exclusion and
+                SCOPE_BOUNDARY.search(text[exclusion.start():]))
+
+
+def statement_parts(line:str) -> list[str]:
+    """Keep an explicit separate quote and its adjacent exclusion together."""
+    boundaries=[0,*(m.end() for m in re.finditer(r"(?<=[.!?;])\s+",line)),len(line)]
+    parts:list[str]=[]
+    i=0
+    while i+1<len(boundaries):
+        end=i+1
+        part=line[boundaries[i]:boundaries[end]].strip()
+        if end+1<len(boundaries) and not separate_scope_quote(part):
+            following=line[boundaries[end]:boundaries[end+1]].strip()
+            if separate_scope_quote(line[boundaries[i]:boundaries[end+1]]):
+                end+=1
+                part=line[boundaries[i]:boundaries[end]].strip()
+        parts.append(part)
+        i=end
+    return parts
 
 def administrative(text:str) -> bool:
     match=ADMIN.search(text)
@@ -53,10 +93,10 @@ def parse_statement(text: str) -> Finding:
     kind="FUNCTIONAL"
     for pattern,label in [
         (r"\?$","QUESTION"),
-        (r"\b(out[ -]of[ -]scope|not (?:included|needed|required|in scope)|outside (?:the )?scope|excluded|exclude|defer(?:red)?|later phase|future phase|do not need|don't need|won't include)\b","EXCLUSION"),
+        (EXCLUDE.pattern,"EXCLUSION"),
         (r"\b(acceptance criteria|accepted when|success means|considered complete|done when|verified when|pass if)\b","ACCEPTANCE"),
         (r"\b(budget|deadline|constraint|timeline|time frame|timeframe|must use|target date|launch date|go.live date|spending limit|cost ceiling|maximum spend|delivery date|time limit)\b"
-         r"|\b(launch(?:ed|ing)?|go live|live|deliver(?:ed|y)?|complet(?:e|ed|ion)|ready|release|rollout|finish(?:ed)?)\b.{0,45}\b(by|before|within|in|on|next|this|no later than)\b"
+         r"|\b(?:go live|live)\b.{0,45}\b(?:by|before|within|in|on|next|this|no later than)\b|"+SCHEDULE.pattern+
          r"|\b(?:within|in)\s+(?:\d+|\w+)\s+(?:business )?(?:weeks?|months?|days?)\b","CONSTRAINT"),
         (r"out.of.scope|^exclude","EXCLUSION"),(r"^assum|we assume","ASSUMPTION"),
         (r"acceptance|^done when|^verify","ACCEPTANCE"),(r"depend|prerequisite","DEPENDENCY"),
@@ -100,6 +140,15 @@ class ConsultantDiscoveryAgent:
             items:list[tuple[int,Finding]]=[]
             if result and result.items and all(f.quote in chunk.text for f in result.items):
                 items=[(chunk.start+chunk.text.count("\n",0,chunk.text.index(f.quote)),f) for f in result.items]
+                # A model may split either clause into its own finding. Recover
+                # the original paired wording before classifying or estimating it.
+                for n in range(chunk.start,chunk.end+1):
+                    line=SPEAKER.sub("",lines[n-1]).strip()
+                    for part in statement_parts(line):
+                        if separate_scope_quote(part) and part in chunk.text and not unsafe(part):
+                            items=[(i,f) for i,f in items if i!=n or f.quote.strip() not in part]
+                            items.append((n,parse_statement(part)))
+                items.sort(key=lambda item:item[0])
             else:
                 if not rt.mock:
                     rt.trace.detail="Using deterministic extraction. Check against transcript."
@@ -108,7 +157,7 @@ class ConsultantDiscoveryAgent:
                         continue
                     visited.add((chunk.meeting,n))
                     line=SPEAKER.sub("",lines[n-1].strip(" #*-\t").replace("**","")).strip()
-                    for part in re.split(r"(?<=[.!?;])\s+",line):
+                    for part in statement_parts(line):
                         if len(part)<4 or unsafe(part) or re.fullmatch(r"(hi|ok|hello|thanks|thank you)[.!]?",part,re.I):
                             continue
                         for pos in range(0,len(part),1800):
@@ -123,7 +172,11 @@ class ConsultantDiscoveryAgent:
                     if not f.quote.endswith("?"):
                         continue
                     f.kind="QUESTION"
-                if administrative(f.quote):
+                if f.kind!="QUESTION" and separate_scope_quote(f.quote):
+                    f.kind="EXCLUSION"
+                    f.question=""
+                    f.acceptance=""
+                elif administrative(f.quote):
                     f.kind="ADMINISTRATIVE"
                     f.question=""
                 norm=" ".join(f.quote.lower().split())
@@ -253,7 +306,7 @@ def target(text:str, candidates:dict[str,str],remove:bool) -> str|None:
 def constraint_topic(text:str) -> str:
     if re.search(r"\bbudget\b",text,re.I):
         return "budget"
-    if re.search(r"\b(?:launch|timeline|deadline|go live|delivery date)\b",text,re.I):
+    if SCHEDULE.search(text):
         return "timeline"
     return ""
 
@@ -288,13 +341,20 @@ class ScopeDiffAgent:
                 continue
             if any(x.kind==r.kind and equivalent(x.quote,text) for x in current.values()):
                 continue
+            if r.kind=="EXCLUSION" and separate_scope_quote(text):
+                current[r.id]=r
+                scope.changes.append(Change(kind="OUT_OF_SCOPE_EXTRA_QUOTE",after=text,delta=0,
+                    source_id=r.id,additional_cost=None,requires_estimation=True,
+                    impact="Excluded from the main scope and estimate. Prepare a separate quotation after scoping."))
+                continue
             remove=bool(REMOVE.search(text)) and r.kind in WORK
             candidates={k:v.quote for k,v in current.items() if v.kind in WORK and k in old}
             match=None
             if r.kind=="CONSTRAINT" and constraint_topic(text):
+                topic=constraint_topic(text)
                 same=[k for k,item in current.items() if item.kind=="CONSTRAINT"
-                      and constraint_topic(item.quote)==constraint_topic(text)]
-                if len(same)==1 and MODIFY.search(text):
+                      and constraint_topic(item.quote)==topic]
+                if len(same)==1 and (MODIFY.search(text) or topic=="timeline" and SCHEDULE_CHANGE.search(text)):
                     match=same[0]
             if r.kind in WORK:
                 match=next((k for k in candidates if k.casefold() in text.casefold()),None)

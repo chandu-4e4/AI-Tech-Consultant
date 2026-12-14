@@ -9,7 +9,6 @@ from typing import Any, Callable, TypeVar
 import httpx
 from pydantic import HttpUrl, ValidationError
 from .models import ROOT, Citation, Fit, Model, Requirement, Settings, Trace
-
 T = TypeVar("T",bound=Model)
 PROMPTS = json.loads((ROOT/"prompts/v1.json").read_text(encoding="utf8"))
 UNKNOWN: Fit = "NEEDS_CLARIFICATION"
@@ -118,65 +117,72 @@ class KBFitCheckerAgent:
         if r.inferred or unsafe(r.quote) or not rt.remaining:
             r.reason="Review required or lookup budget exhausted"
             return r
-        rt.remaining-=1
-        q=capability_query(r.quote) or r.quote
-        try:
-            if not rt.mock:
-                plan=await rt.tool("search_knowledge_base",q,Query)
-                if not plan or plan.query!=q:
-                    raise ValueError
-            search=await rt.kb("search",{"query":q,"top_k":5})
-            if search["query"]!=q or not search["hits"]:
+        normalized=capability_query(r.quote) or r.quote
+        for q in dict.fromkeys((normalized,r.quote)):
+            if not rt.remaining:
+                break
+            rt.remaining-=1
+            try:
+                return await self._verify(r,rt,q,normalized)
+            except ConnectionError:
+                rt.remaining=0
+                rt.trace.detail="KB_UNAVAILABLE"
+                r.reason="KB_UNAVAILABLE"
+                return r
+            except (KeyError,TypeError,ValueError,AttributeError):
+                continue
+        rt.trace.detail="One or more capabilities unverified"
+        r.reason="No verified coverage. Confirm with product owner."
+        return r
+
+    async def _verify(self,r:Requirement,rt:Runtime,q:str,normalized:str) -> Requirement:
+        if not rt.mock:
+            plan=await rt.tool("search_knowledge_base",q,Query)
+            if not plan or plan.query!=q:
                 raise ValueError
-            if not rt.mock:
-                plan=await rt.tool("ask_knowledge_brain",q,Query)
-                if not plan or plan.query!=q:
-                    raise ValueError
-            answer=await rt.kb("ask",{"question":q,"caller_service":"TASK3_SOW","auto_escalate":False,"top_k":5})
-            if (answer["question"]!=q or answer["answered"] is not True or answer["confidence"]!="HIGH"
-                or (answer["model_used"]=="OFFLINE MOCK MODE")!=rt.mock):
-                raise ValueError
-            for source in answer["citations"][:5]:
-                try:
-                    ref=Citation.model_validate({k:source.get(k) for k in Citation.model_fields})
-                    url=HttpUrl(ref.url)
-                    if url.username or url.password or not ref.article_id or not ref.chunk_id or not ref.snippet.strip():
-                        continue
-                except ValidationError:
-                    continue
-                hit=next((h for h in search["hits"] if h["chunk_id"]==ref.chunk_id
-                          and h["article_id"]==ref.article_id and h["url"]==ref.url and h["title"]==ref.title
-                          and h["content"].startswith(ref.snippet)),None)
-                if not hit or unsafe(hit["content"]):
-                    continue
-                if unsafe(ref.model_dump_json()):
-                    continue
-                if rt.mock:
-                    if re.search(r"\b(?:no|not|never|without|cannot)\b",q,re.I):
-                        continue
-                    fit=self.deterministic(q,ref.snippet)
-                    if fit==UNKNOWN and self.documented_workflow(q,ref.title,hit["content"]):
-                        fit="NATIVE_SETTING"
-                        ref.snippet=hit["content"][:1000]
-                else:
-                    decision=await rt.tool("classify_fit",[r.quote,ref.snippet],Assessment,"assessment")
-                    fit=decision.fit if decision and len(decision.excerpt.strip())>=10 and decision.excerpt in ref.snippet else UNKNOWN
-                if fit!=UNKNOWN:
-                    r.verification="VERIFIED"
-                    r.fit,r.evidence,r.reason=fit,[ref],"Matched search and answer citation"
-                    if q!=r.quote and fit in ("NATIVE_SETTING","CONFIG_PLUS_MINOR_WORK"):
-                        r.reason+=" · Verified workflow: "+q+". No additional behavior assumed."
-                    return r
+        search=await rt.kb("search",{"query":q,"top_k":5})
+        if search["query"]!=q or not search["hits"]:
             raise ValueError
-        except ConnectionError:
-            rt.remaining=0
-            rt.trace.detail="KB_UNAVAILABLE"
-            r.reason="KB_UNAVAILABLE"
-            return r
-        except (KeyError,TypeError,ValueError,AttributeError):
-            rt.trace.detail="One or more capabilities unverified"
-            r.reason="No verified coverage. Confirm with product owner."
-            return r
+        if not rt.mock:
+            plan=await rt.tool("ask_knowledge_brain",q,Query)
+            if not plan or plan.query!=q:
+                raise ValueError
+        answer=await rt.kb("ask",{"question":q,"caller_service":"TASK3_SOW","auto_escalate":False,"top_k":5})
+        if (answer["question"]!=q or answer["answered"] is not True or answer["confidence"]!="HIGH"
+            or (answer["model_used"]=="OFFLINE MOCK MODE")!=rt.mock):
+            raise ValueError
+        for source in answer["citations"][:5]:
+            try:
+                ref=Citation.model_validate({k:source.get(k) for k in Citation.model_fields})
+                url=HttpUrl(ref.url)
+                if url.username or url.password or not ref.article_id or not ref.chunk_id or not ref.snippet.strip():
+                    continue
+            except ValidationError:
+                continue
+            hit=next((h for h in search["hits"] if h["chunk_id"]==ref.chunk_id
+                      and h["article_id"]==ref.article_id and h["url"]==ref.url and h["title"]==ref.title
+                      and h["content"].lstrip().startswith(ref.snippet.lstrip())),None)
+            if not hit or unsafe(hit["content"]):
+                continue
+            if unsafe(ref.model_dump_json()):
+                continue
+            if rt.mock:
+                if re.search(r"\b(?:no|not|never|without|cannot)\b",q,re.I):
+                    continue
+                fit=self.deterministic(normalized,ref.snippet)
+                if fit==UNKNOWN and self.documented_workflow(normalized,ref.title,hit["content"]):
+                    fit="NATIVE_SETTING"
+                    ref.snippet=hit["content"][:1000]
+            else:
+                decision=await rt.tool("classify_fit",[r.quote,ref.snippet],Assessment,"assessment")
+                fit=decision.fit if decision and len(decision.excerpt.strip())>=10 and decision.excerpt in ref.snippet else UNKNOWN
+            if fit!=UNKNOWN:
+                r.verification="VERIFIED"
+                r.fit,r.evidence,r.reason=fit,[ref],"Matched search and answer citation"
+                if normalized!=r.quote and fit in ("NATIVE_SETTING","CONFIG_PLUS_MINOR_WORK"):
+                    r.reason+=" · Verified workflow: "+normalized+". No additional behavior assumed."
+                return r
+        raise ValueError
 
     def documented_workflow(self,q:str,title:str,content:str) -> bool:
         # A how-to title alone is insufficient. Require the operation, object and
