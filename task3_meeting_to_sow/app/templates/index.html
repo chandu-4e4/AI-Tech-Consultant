@@ -1,0 +1,50 @@
+<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+{% if refresh or (p and p.status=='PROCESSING') %}<meta http-equiv="refresh" content="3;url=/projects/{{p.id}}">{% endif %}
+<title>Scope of work</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#182840;font:15px/1.6 system-ui;overflow-wrap:anywhere}nav{background:#132844;color:white;padding:16px 5%;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}nav a{color:white;font-size:19px;font-weight:700}a{color:#1457ac;text-decoration:none}main{max-width:1120px;margin:24px auto;padding:0 4%}section,details{background:white;border:1px solid #dce3ed;border-radius:12px;margin:14px 0;padding:18px}summary{cursor:pointer;font-weight:650}h1,h2,h3{line-height:1.3;margin:8px 0 16px}h2{font-size:19px}input,textarea,button,select,.btn{font:inherit;padding:9px 12px;border-radius:7px;border:1px solid #ccd6e1;width:100%;background:white;color:inherit}button,.btn{background:#1859b1;color:white;border:none;width:auto;cursor:pointer;font-weight:600;margin:5px 0}button.alt{color:#174987;background:#edf3fe}label{display:block;margin-bottom:10px;font-size:14px;font-weight:550}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(225px,100%),1fr));gap:14px}.badge{display:inline-block;padding:4px 9px;background:#e4efff;color:#174682;font-size:12px;border-radius:6px;font-weight:650}.warning,.OUT_OF_SCOPE_EXTRA_QUOTE,.FAILED{background:#fff1d0;color:#884500}.APPROVED,.COMPLETE,.NEW_IN_SCOPE{background:#dff6ef;color:#11634c}.REMOVED{background:#ffe7e2;color:#9b2929}pre{white-space:pre-wrap;font:inherit}small{display:block;color:#52647c}article{border-top:1px solid #e1e7ef;padding:12px 0}input[type=checkbox]{width:auto}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:9px;border-bottom:1px solid #dde5ed;min-width:95px}th{background:#f2f6fc}
+</style></head><body><nav><a href="/">Scope of work</a><span class="badge {{'warning' if offline}}">{{'OFFLINE MOCK MODE' if offline else 'LIVE PIPELINE'}}</span></nav><main>
+{% if not p %}
+<h1>Client projects</h1><section><h2>Create project</h2><form action="/create" method="post"><div class="grid"><label>Client name<input name="client_name" required></label><label>Project title<input name="project_title" required></label><label>Currency<select name="currency"><option>USD</option><option>INR</option></select></label><label>Hourly rate (optional)<input type="number" min=".01" step=".01" name="hourly_rate"></label></div><button>Create project</button></form></section>
+<div class="grid">{% for item in projects %}<section><span class="badge {{item.status}}">{{item.status}}</span><h2><a href="/projects/{{item.id}}">{{item.project_title}}</a></h2>{{item.client_name}} · v{{item.current_version}}</section>{% else %}<p>Create a project to add your meeting transcripts.</p>{% endfor %}</div>
+{% else %}
+<a href="/">← All projects</a><h1>{{p.project_title}}</h1>{{p.client_name}} · {{p.currency}} {% if p.hourly_rate %}{{p.hourly_rate}}/h{% else %}rate pending{% endif %} · <span class="badge {{p.status}}">{{p.status}}</span>
+{% set root='/projects/'+p.id %}
+<details {% if not p.transcripts %}open{% endif %}><summary>Add meeting transcript</summary>
+<form action="{{root}}/meeting" method="post" enctype="multipart/form-data"><div class="grid">
+<label>Meeting title<input name="meeting_title" required></label><label>Date<input name="meeting_date" type="date" required></label>
+<label>Type<select name="is_followup"><option value="false">Initial discovery</option><option value="true" {% if p.status=='APPROVED' %}selected{% endif %}>Follow-up to approved scope</option></select></label></div>
+<label>Participants<input name="participants"></label><label>Recording reference and duration<input name="recording_reference"></label>
+<label>Paste transcript<textarea name="raw_text" rows="7"></textarea></label><label>Or upload UTF-8 text<input type="file" name="file" accept=".txt,.md,.markdown"></label><button>Save meeting</button></form></details>
+{% for m in p.transcripts %}<details><summary>{{m.meeting_title}} · {{m.meeting_date}} · {{'Processed' if m.processed else 'Pending'}}</summary><small>{{m.id}}</small><pre>{% for line in m.raw_text.split('\n') %}{{loop.index}}  {{line}}
+{% endfor %}</pre></details>{% endfor %}
+{% if p.status=='PROCESSING' %}<p>Processing meetings… This page refreshes automatically.</p>{% elif p.transcripts|rejectattr('processed')|list %}<form method="post" action="{{root}}/process"><button>Process pending meetings</button></form>{% endif %}
+{% if p.agents %}<details open><summary>Recent agent activity</summary>{% for a in p.agents %}<small><span class="badge {{a.status}}">{{a.status}}</span> {{a.agent}} · {{a.model}} · {{a.latency_ms}} ms · {{a.input_tokens+a.output_tokens}} tokens {{a.detail}}</small>{% endfor %}</details>{% endif %}
+{% for v in p.sow_versions %}{% set s=v.scope %}
+<details {% if loop.first %}open{% endif %}><summary>Version {{v.version_number}} · {{v.created_at}} · <span class="badge {{v.status}}">{{v.status}}</span></summary>
+<p>{{s.mode}} · {{s.minimum}}–{{s.maximum}} hours · Likely {{s.likely}} h {% if s.cost!=none %} · {{s.currency|default('USD')}} {{s.cost}}{% endif %} · Estimated savings {{s.savings}} h</p>
+{% if s.discovery_hours is defined %}<p>Discovery only {{s.discovery_hours}} h · Implementation {{s.implementation_hours}} h · {{s.budget_note}}</p>{% endif %}
+{% for warning in s.warnings %}<p class="warning">{{warning}}</p>{% endfor %}
+{% if s.changes %}<h2>Changes from v{{s.baseline}} · Extra quote {{s.additional}} h {% if s.additional_cost!=none %} · {{s.currency|default('USD')}} {{s.additional_cost}}{% endif %}</h2>
+{% if s.net_change_hours is defined %}
+<div class="scroll"><table><tr><th>Change order</th><th>Hours</th><th>{{s.currency}}</th></tr>
+{% for label,hours,amount in [('Gross additions',s.gross_additional_hours,s.gross_additional_cost),('Removed effort',s.removed_hours,s.removed_cost),('Net scope change',s.net_change_hours,s.net_change_cost),('Additional quotation',s.additional,s.additional_cost)] %}
+<tr><td>{{label}}</td><td>{{hours}}</td><td>{{"%.2f"|format(amount) if amount is not none else 'Rate pending'}}</td></tr>{% endfor %}</table></div>
+<small>Pending implementation estimates are excluded. Removed work is not an automatic credit.</small>{% endif %}
+{% for c in s.changes %}<article><span class="badge {{c.kind}}">{{c.kind}}</span> {{c.before}} → {{c.after}} · {{c.delta}} h<small>{{c.impact}}</small></article>{% endfor %}{% endif %}
+<details><summary>Requirements, questions and evidence ({{s.requirements|length}})</summary>
+{% for r in s.requirements %}<article><b>{{r.quote}}</b><small>{{r.id}} · {{r.kind}} · {{r.priority}} · {{r.speaker}} · {{r.meeting}} L{{r.line}}</small>
+{% if s.questions is not defined %}{{r.question}}{% endif %} {% if r.kind in ('FUNCTIONAL','NON_FUNCTIONAL') %}<small>{{r.fit}} · {{r.reason}}</small>{% endif %}{% for ref in r.evidence %}<a href="{{ref.url}}" rel="noreferrer">{{ref.title}}</a> · {{ref.snippet}} {{ref.image_captions|join(' ')}}{% endfor %}</article>{% endfor %}</details>
+{% if s.questions %}<h3>Clarifications</h3>{% for q in s.questions %}<p>{{q}}</p>{% endfor %}{% endif %}
+<details><summary>Development estimates ({{s.tasks|length}})</summary><div class="scroll"><table><tr><th>Task</th><th>Work</th><th>Role</th><th>Min / likely / max</th><th>QA included</th><th>Likely cost</th></tr>{% for t in s.tasks %}<tr><td>{{t.id}}</td><td>{{t.description}}<small>{{t.fit}} · {{t.assumption}}</small></td><td>{{t.role}} · {{t.complexity}}</td><td>{{t.minimum}} / {{t.likely}} / {{t.maximum}}</td><td>{{t.testing}} h</td><td>{% if t.estimated_cost is defined and t.estimated_cost is not none %}{{t.currency}} {{"%.2f"|format(t.estimated_cost)}}{% else %}—{% endif %}</td></tr>{% endfor %}</table></div></details>
+{% if v.status=='APPROVED' %}<a class="btn" href="/api/v1{{root}}/versions/{{v.id}}/export">Export approved HTML</a>{% else %}<b class="badge warning">Pending human approval · Export locked</b>{% endif %}
+<pre>{{s.proposal}}</pre>
+{% for d in v.decisions %}<small>{{d.created_at}} · {{d.reviewer}} · {{d.action}} · {{d.comments}}</small>{% endfor %}
+{% if loop.first and p.status in ['APPROVED','REVIEW_PENDING','CHANGES_REQUESTED'] %}
+<form method="post" action="{{root}}/review/{{v.id}}"><label>Reviewer<input required name="reviewer"></label>
+<label>Review comments or amendment for a new version<textarea name="comments"></textarea></label>
+<label>Replacement executive summary (only for a new draft)<textarea name="executive_summary"></textarea></label>
+<label><input type="checkbox" name="confirm" value="yes" required> I reviewed this version and confirm my decision</label>
+{% if v.status=='REVIEW_PENDING' %}<button name="action" value="approve">Approve version</button> <button class="alt" name="action" value="reject">Reject with reason</button>{% endif %}
+<button class="alt" name="action" value="request-changes">Save amendment as new draft</button></form>{% endif %}</details>{% endfor %}
+{% for n in p.sow_learnings if n.is_active %}<form action="{{root}}/undo/{{n.id}}" method="post">{{n.feedback_note}} <button class="alt">Undo amendment in new version</button></form>{% endfor %}
+{% endif %}</main></body></html>

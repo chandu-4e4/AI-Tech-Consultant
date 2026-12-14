@@ -1,0 +1,3 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Approved proposal</title>
+<style>body{max-width:850px;margin:5% auto;padding:24px;font:16px/1.6 system-ui;color:#18304d}h1{border-bottom:3px solid #25706d}p{white-space:pre-wrap;overflow-wrap:anywhere}h2{break-after:avoid;color:#176761}</style></head>
+<body>{% for group in scope.proposal.split('\n\n') %}{% set lines=group.split('\n') %}{% if loop.first %}<h1>{{lines[0]}}</h1>{% else %}<h2>{{lines[0]}}</h2>{% endif %}<p>{{lines[1:]|join('\n')}}</p>{% endfor %}</body></html>
