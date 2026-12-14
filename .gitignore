@@ -31,3 +31,27 @@ Thumbs.db
 
 # Downloaded crawler images
 task1_knowledge_brain/data/images/
+task3_meeting_to_sow/data/transcripts/*
+!task3_meeting_to_sow/data/transcripts/.gitkeep
+
+# Generated frontend files
+.next/
+*.tsbuildinfo
+
+# Evaluation backups
+task2_inbox_agent/evals/student_emails_backup.csv
+task2_inbox_agent/evals/student_emails_full_backup.csv
+
+# Private meeting recordings and transcripts
+task3_meeting_to_sow/evals/meetings/recordings/
+task3_meeting_to_sow/evals/meetings/transcripts/
+
+# Additional database files
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+
+# IDE files
+.vscode/
+.idea/

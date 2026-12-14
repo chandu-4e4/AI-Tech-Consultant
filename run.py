@@ -70,11 +70,11 @@ def build_services() -> list[ServiceSpec]:
         ServiceSpec(
             key="task3",
             name="Task 3 — Meeting to SOW",
-            cwd=ROOT_DIR / "task3_meeting_sow",
+            cwd=ROOT_DIR / "task3_meeting_to_sow",
             health_url=os.getenv("TASK3_BASE_URL", "http://localhost:8003").rstrip("/")
             + "/api/v1/health",
-            command=[py, "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8003"],
-            ready_marker=ROOT_DIR / "task3_meeting_sow" / "app" / "main.py",
+            command=[py, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8003"],
+            ready_marker=ROOT_DIR / "task3_meeting_to_sow" / "app" / "main.py",
         ),
     ]
 
@@ -90,7 +90,7 @@ def check_health(url: str, timeout: float = 2.0) -> bool:
 
 def already_running(svc: ServiceSpec) -> bool:
     """Reuse a local instance only when its API confirms the service identity."""
-    expected = {"task1": "task1_knowledge_brain", "task2": "task2_inbox_agent"}
+    expected = {"task1": "task1_knowledge_brain", "task2": "task2_inbox_agent", "task3": "task3_meeting_to_sow"}
     if svc.key not in expected:
         return False
     try:
