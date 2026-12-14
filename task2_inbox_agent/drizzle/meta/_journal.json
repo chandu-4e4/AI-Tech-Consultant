@@ -15,6 +15,13 @@
       "when": 1797129730193,
       "tag": "0001_silky_raider",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797132592773,
+      "tag": "0002_kind_clint_barton",
+      "breakpoints": true
     }
   ]
 }

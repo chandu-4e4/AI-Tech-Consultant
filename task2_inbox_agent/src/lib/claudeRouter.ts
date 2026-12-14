@@ -1,3 +1,4 @@
+import { composition, type Composition } from "@/schemas/draft";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import type { Settings } from "./config";
@@ -39,7 +40,14 @@ export class ClaudeRouter {
     }));
   }
 
-  private async run<T>(id: PromptId, text: string, schema: z.ZodType<T>, mock: () => unknown): Promise<T> {
+  async draft(context: Record<string, unknown>, mock: Composition) {
+    const schema = z.strictObject({ name: z.literal("compose_reply"), input: composition });
+    return (await this.run("draft_reply", context, schema, () => ({
+      name: "compose_reply", input: mock,
+    }))).input;
+  }
+
+  private async run<T>(id: PromptId, text: string | Record<string, unknown>, schema: z.ZodType<T>, mock: () => unknown): Promise<T> {
     const prompt = loadPrompt(id, this.config.OFFLINE_MOCK_MODE);
     const offline = this.config.OFFLINE_MOCK_MODE;
     const model = prompt.model_tier === "fast" ? this.config.CLAUDE_FAST_MODEL : this.config.CLAUDE_BALANCED_MODEL;
@@ -57,7 +65,9 @@ export class ClaudeRouter {
       }
       if (!this.config.ANTHROPIC_API_KEY) throw new Review("MISSING_CREDENTIALS");
       const client = new Anthropic({ apiKey: this.config.ANTHROPIC_API_KEY, maxRetries: 0, timeout: 15000 });
-      const tools = id === "triage"
+      const tools = id === "draft_reply"
+        ? [tool("compose_reply", composition, "Compose a private, unsent reply for review.")]
+        : id === "triage"
         ? [tool("classify_email", classification, "Record an internal classification only.")]
         : [tool("lookup_knowledge_base", toolInput, "Search documentation and verify the answer."),
            tool("ask_knowledge_brain", toolInput, "Ask for an answer with verified citations.")];

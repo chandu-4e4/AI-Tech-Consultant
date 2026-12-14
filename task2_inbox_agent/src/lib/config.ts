@@ -9,6 +9,10 @@ const baseUrl = z.url({ protocol: /^https?$/ }).refine(value => {
 }).transform(value => value.replace(/\/+$/, ""));
 
 export const environment = z.object({
+  INBOX_COMPANY: z.string().trim().regex(/^[\p{L}\p{N} &.'-]{1,70}$/u).default("Support Team"),
+  INBOX_SIGN_OFF: z.string().trim().regex(/^[\p{L} ,.'-]{1,45}$/u).default("Kind regards,"),
+  INBOX_TONE: z.enum(["warm", "formal", "concise"]).default("warm"),
+  INBOX_APPROVED_MEMORY_IDS: z.string().max(1000).default(""),
   TASK1_BASE_URL: baseUrl.default("http://localhost:8001"),
   TASK2_BASE_URL: baseUrl.default("http://localhost:3002"),
   CLAUDE_FAST_MODEL: z.string().trim().min(1).default("claude-haiku-4-5"),

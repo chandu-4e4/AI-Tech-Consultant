@@ -6,7 +6,7 @@ export function display(value: string) {
     words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-function safeLink(raw: string | null) {
+export function safeLink(raw: string | null) {
   if (!raw || !/^https?:\/\//i.test(raw)) return;
   try {
     const url = new URL(raw);

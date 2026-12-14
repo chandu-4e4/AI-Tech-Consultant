@@ -2,6 +2,7 @@ import { ArrowLeft, RefreshCw, Search } from "lucide-react";
 import { categories, statuses } from "@/schemas/inbox";
 import type { ListQuery } from "@/schemas/ingestion";
 import { emailById, mailbox } from "@/services/mailbox";
+import DraftPanel from "./DraftPanel";
 import ProcessButton from "./ProcessButton";
 import TriagePanel from "./TriagePanel";
 import EmptyInbox from "./EmptyInbox";
@@ -35,6 +36,10 @@ export default function MailList({ query, data, selected, label, offline = false
           <span className="state">{display(message.status)}</span></p>
         <article>{message.body}</article>
         {message.status === "RECEIVED" && <ProcessButton id={message.id} offline={offline}/>}
+        {message.draft ? <DraftPanel draft={message.draft}/> :
+          message.triage?.classification && !message.injection_risk &&
+          ["TRIAGED", "NEEDS_HUMAN_INPUT"].includes(message.status) &&
+          <ProcessButton id={message.id} offline={offline} draft/>}
         {message.triage && <TriagePanel result={message.triage} raw={message.subject + "\n" + message.body}/>}
       </>}
     </section>;

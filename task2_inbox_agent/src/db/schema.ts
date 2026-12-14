@@ -31,6 +31,7 @@ export const emails = sqliteTable("emails", {
 export const drafts = sqliteTable("drafts", {
   id: id(),
   emailId: text("email_id").notNull().references(() => emails.id),
+  metadata: text("metadata_json", { mode: "json" }).$type<import("../schemas/draft").DraftMeta>(),
   originalDraft: text("original_draft").notNull(),
   finalSentText: text("final_sent_text"),
   humanAction: text("human_action", { enum: ["SENT_UNCHANGED", "EDITED", "REWRITTEN", "AUTO_SENT"] }),

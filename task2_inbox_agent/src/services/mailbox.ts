@@ -1,3 +1,4 @@
+import { activeDraft } from "./draftService";
 import { and, desc, eq, notInArray, count, sql } from "drizzle-orm";
 import { inbox } from "@/db";
 import { emails, emailTriage } from "@/db/schema";
@@ -6,7 +7,7 @@ import type { ListQuery } from "@/schemas/ingestion";
 
 const filters = {
   inbox: notInArray(emails.status, ["CLOSED", "FOLLOW_UP_PENDING"]),
-  drafts: eq(emails.status, "DRAFT_READY"),
+  drafts: sql`exists (select 1 from drafts d where d.email_id = ${emails.id} and d.sent_at is null)`,
   review: eq(emails.status, "NEEDS_HUMAN_INPUT"),
   followups: eq(emails.status, "FOLLOW_UP_PENDING"),
   closed: eq(emails.status, "CLOSED"),
@@ -20,10 +21,11 @@ const summary = {
 };
 
 export function emailById(id: string) {
-  return inbox().select({ ...summary, body: emails.body, thread_id: emails.threadId,
+  const row = inbox().select({ ...summary, body: emails.body, thread_id: emails.threadId,
     sentiment: emails.sentiment, triage: emailTriage.result, kb_gap_flagged: emails.kbGapFlagged,
     injection_risk: emails.injectionRisk }).from(emails)
     .leftJoin(emailTriage, eq(emailTriage.emailId, emails.id)).where(eq(emails.id, id)).get();
+  return row && { ...row, draft: activeDraft(id) };
 }
 
 export function mailbox({ view, status, category, urgency, q, page, limit }: ListQuery) {

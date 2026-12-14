@@ -138,3 +138,7 @@ input[type=file]::file-selector-button { margin-right: 12px; color: #5944d1; cur
   .reader, .triage, .triage blockquote { padding: 12px; }
   .triage dl { grid-template-columns: 1fr; }
 }
+
+.draft h4 { margin-top: 18px; }
+.draft article { background: white; padding: 18px; border-radius: 10px; }
+.draft .mock { display: inline-block; max-width: 100%; white-space: normal; }

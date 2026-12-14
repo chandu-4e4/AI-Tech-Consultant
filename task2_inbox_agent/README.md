@@ -55,3 +55,35 @@ Keep both services in offline mode for local checks. Classification and tool dec
 ## Verification
 
 Run `npm.cmd run typecheck`, `npm.cmd run lint`, `npm.cmd test`, and `npm.cmd run build`. Use `npm.cmd start` to serve the production build on the same port after stopping the development server. Vitest uses temporary file-backed and in-memory SQLite databases and mocked HTTP responses. After building, run npm.cmd run test:integration with the repository Python virtual environment available to exercise both offline servers using temporary databases.
+
+## Phase 3.4 — Unsent customer replies
+
+Open a classified email and select **Generate Draft**. Confirm the mode first. Ingestion and triage never start drafting. Drafts are private, read-only and unsent. This local dashboard has no authentication layer. Keep it on a trusted machine.
+
+| Endpoint | Behaviour |
+| --- | --- |
+| POST /api/v1/emails/{id}/draft | Empty body or an empty JSON object only. Returns 201 with a saved draft, including a safe holding draft when applicable. |
+| GET /api/v1/emails/{id}/draft | Returns 200 with the active unsent draft or 404. |
+| GET /api/v1/emails/{id} | Includes the active draft or null. |
+| GET /api/v1/emails?view=drafts | Lists emails with unsent drafts, including items that also need review. |
+
+Responses use the existing success, message, data and error envelope. Unknown fields and query overrides on the draft route are rejected. POST rejects cross-origin submissions (403), malformed input (400), payloads over 256 bytes (413), unsupported content types (415), unknown email IDs (404) and duplicate, unsafe or ineligible requests (409). Only TRIAGED or NEEDS_HUMAN_INPUT emails with a valid classification and no prior draft can generate one. An interrupted claim expires after five minutes. No regeneration or send endpoint is provided here.
+
+### Voice and model configuration
+
+Set optional values in the root .env and restart Task 2.
+
+```dotenv
+INBOX_COMPANY=Support Team
+INBOX_SIGN_OFF=Kind regards,
+INBOX_TONE=warm
+INBOX_APPROVED_MEMORY_IDS=
+```
+
+Tone accepts warm, formal or concise. Only enter a company name and a conventional sign-off. Financial and escalation safeguards cannot be relaxed through the voice profile. The current memory schema does not have an approval flag. Explicitly allowlist approved memory IDs separated by commas. Only active matching-category guidance is read, up to five entries. Offline simulation recognizes a single exact preference such as “Use a formal tone.” No rules are created or changed.
+
+The draft_reply v1 prompt uses CLAUDE_BALANCED_MODEL provisionally. Keep OFFLINE_MOCK_MODE=true in both services for zero-spend checks. OFFLINE MOCK MODE simulates composition locally. LIVE sends redacted message context and permitted passages to Claude. The router permits three attempts with a 15-second timeout per attempt. Unsupported output or a failed model call produces a LOCAL FALLBACK for human review. The failed attempt remains visible in telemetry.
+
+For product claims Task 2 checks up to two requirement-level citations from triage against current Task 1 search results. Unknown, historical preview-only, changed or unsupported evidence cannot authorize instructions. Missing answers and risks stay visible in Needs review. Email status, draft and model telemetry are written atomically. The additive migration leaves existing draft metadata nullable.
+
+After building, npm.cmd run test:integration verifies both services with temporary databases. Running Generate Draft in the normal dashboard writes a persistent draft and can change that email's status.

@@ -1,0 +1,1 @@
+ALTER TABLE `drafts` ADD `metadata_json` text;

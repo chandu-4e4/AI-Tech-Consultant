@@ -1,8 +1,9 @@
 import { knowledgeRequests, riskReasons, supported } from "./requirements";
+import { recordCalls } from "./telemetry";
 import { randomUUID } from "node:crypto";
 import { and, asc, count, eq, gt, isNull, lte, or } from "drizzle-orm";
 import { inbox, type InboxDb } from "@/db";
-import { emails, emailTriage, llmTelemetry } from "@/db/schema";
+import { emails, emailTriage } from "@/db/schema";
 import { settings, type Settings } from "@/lib/config";
 import { ClaudeRouter, Review } from "@/lib/claudeRouter";
 import { BrainClient } from "@/lib/kbClient";
@@ -47,16 +48,7 @@ function finish(db: InboxDb, id: string, owner: string, result: TriageResult) {
       tx.update(emails).set({ status: "NEEDS_HUMAN_INPUT" })
         .where(and(eq(emails.id, id), eq(emails.status, "TRIAGED"))).run();
     }
-    for (const call of result.calls) {
-      tx.insert(llmTelemetry).values({
-        id: randomUUID(), operation: call.prompt_id, model: call.model, promptId: call.prompt_id,
-        promptVersion: call.version, executionMode: call.mode, inputTokens: call.input_tokens,
-        outputTokens: call.output_tokens, latencyMs: call.latency_ms, success: call.success,
-        costUsd: call.cost_usd ?? 0, costInr: call.cost_inr ?? 0,
-        costBasis: call.mode === "OFFLINE MOCK MODE" ? "SIMULATED" :
-          call.cost_usd === null ? "UNPRICED" : "ESTIMATED",
-      }).run();
-    }
+    recordCalls(tx, result.calls);
     return { id, status: result.review_reason ? "NEEDS_HUMAN_INPUT" : "TRIAGED", ...result };
   }, { behavior: "immediate" });
 }
