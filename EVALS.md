@@ -83,4 +83,30 @@ The latest respective suites passed **281 automated tests** (53 + 183 + 45). All
 
 ## 7. Limitations and next evaluation steps
 
-Test genuine screenshot understanding on permitted images. Record, transcribe and evaluate the **three pending genuine client meetings**. Retest the eight grounding gaps, then evaluate unseen examples with a fixed knowledge-dependent subset. Compare live Claude models on matched inputs. Validate authentication, delivery receipts and failure recovery before production use.
+
+Test genuine screenshot understanding on permitted images. Improve automatic requirement extraction, scope-change matching and effort estimation using the three completed recorded role-play meetings. Retest the eight grounding gaps, then evaluate unseen examples with a fixed knowledge-dependent subset. Compare live Claude models on matched inputs. Validate authentication, delivery receipts and failure recovery before production use.
+
+
+## 8. Recorded Client Meeting Evaluation
+
+Three client consultations were role-played with a friend, recorded with consent, and transcribed locally using Faster Whisper (base.en, CPU, INT8).
+
+| Meeting | Original estimated hours | Reviewed estimated hours | Original cost | Reviewed cost |
+|---|---:|---:|---:|---:|
+| Initial business directory consultation | 130 | 40 | INR 130,000 | INR 40,000 |
+| Follow-up scope changes | 94 | 45 | INR 94,000 | INR 45,000 |
+| Healthcare professionals directory | 140 | 48 | INR 140,000 | INR 48,000 |
+
+### Observed Results
+
+- Meeting 1: Automatic extraction incorrectly included conversational statements as development tasks. Human-reviewed requirements reduced unnecessary estimates. The reviewed version was approved for discovery planning only.
+- Meeting 2: SMS requirements and separate mobile application quotation were identified. The approved baseline was preserved. However, analytics removal and timeline replacement remained incorrect after human review.
+- Meeting 3: Raw transcription produced fragmented requirements and inflated estimates. Human-reviewed input correctly captured the major requirements and medical information exclusion. Budget currency remained unresolved.
+
+### Limitations
+
+All recorded meeting evaluations ran in offline mock mode. The reviewed estimates represent discovery effort only, not verified implementation costs. Human-reviewed input improved output quality but does not demonstrate automatic learning or correction of the underlying extraction algorithm.
+
+Incorrect proposals were rejected or retained for review. Export remained locked for unapproved versions.
+
+Recordings, raw transcripts, reviewed requirements and generated SOW results are retained as separate submission evidence.

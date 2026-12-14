@@ -47,4 +47,7 @@ npm.cmd --prefix task2_inbox_agent test
 
 **Verified status.** All three apps returned HTTP 200 on their health endpoints when started through `run.py`. The full crawl processed 1,560 articles without failures. The latest respective test runs passed 281 tests.
 
-**Limitations.** Missing evidence goes to human review. Estimates are provisional. Real email delivery and autonomy are disabled. Genuine screenshot understanding, three recorded client meetings and live Claude evaluations remain pending.
+**Limitations.** Missing evidence goes to human review. Estimates are provisional. Real email delivery and autonomy are disabled. Genuine screenshot understanding and live Claude evaluations remain pending. Automatic requirement extraction, scope-change matching and knowledge grounding require further improvement.
+### Recorded Meeting Validation
+
+Three recorded role-play consultations, including a follow-up that changed the original scope, were completed and evaluated. Results and limitations are documented in EVALS.md. Recordings, transcripts and generated proposals are supplied separately as evaluation evidence. Live Claude validation and reliable automatic extraction of complex conversational requirements remain incomplete.
